@@ -67,7 +67,7 @@ button.draft-row strong { font-size: 22px; }
 .draft-row:hover { background: var(--soft); }
 .draft-copy { min-width: 0; }
 .draft-copy strong { display: block; font-size: 28px; line-height: 1.2; letter-spacing: -.035em; font-weight: 650; overflow-wrap: anywhere; margin: 8px 0; }
-.draft-copy small { display: block; }
+.draft-copy small { display: block; overflow-wrap: anywhere; }
 .badge { display: inline-block; font-size: 13px; line-height: 1.5; color: var(--muted); }
 .badge.draft { padding: 1px 7px; background: var(--soft); color: var(--ink); }
 .badge.publishing { color: var(--error); }
@@ -194,8 +194,11 @@ ${enabled ? '' : '<div class="notice">Publishing is disabled in this environment
 }
 
 export function postsPage(posts, base, query) {
-  const visible = posts.filter(name => name.toLowerCase().includes(query.toLowerCase()));
-  return `${deskHeader(base, true)}<p class="muted">Open a post to make a private revision. Nothing changes on the blog until you publish an update.</p><form class="post-search" method="get" action="${base}/admin/posts" role="search"><label class="skip" for="post-search">Search filenames</label><input id="post-search" type="search" name="q" value="${escape(query)}" placeholder="Search filenames…" maxlength="150"><button>Search</button></form><div class="section-heading"><h2>Existing posts</h2><small>${visible.length} of ${posts.length} files · A–Z</small></div><p class="muted">Original filenames are shown, including language suffixes. Repository drafts keep their current visibility.</p><div class="draft-list">${visible.length ? visible.map(name => `<form method="post" action="${base}/admin/posts/${name}"><button class="draft-row"><span class="draft-copy"><strong>${escape(name)}</strong><small>Open private revision</small></span></button></form>`).join('') : `<div class="empty"><h2>${query ? 'No matching filenames.' : 'No posts here yet.'}</h2><p class="muted">${query ? 'Try a different search, or clear the search to see every post.' : 'Create a new post from the writing desk.'}</p><a class="button" href="${base}/admin/posts">Clear search</a></div>`}</div>`;
+  const visible = posts.filter(post => [post.title, post.filename, ...post.tags].join('\n').toLowerCase().includes(query.toLowerCase()));
+  return `${deskHeader(base, true)}<p class="muted">Open a post to make a private revision. Nothing changes on the blog until you publish an update.</p>
+<form class="post-search" method="get" action="${base}/admin/posts" role="search"><label class="skip" for="post-search">Search posts</label><input id="post-search" type="search" name="q" value="${escape(query)}" placeholder="Title, tag or filename…" maxlength="150"><button>Search</button></form>
+<div class="section-heading"><h2>Existing posts</h2><small>${visible.length} of ${posts.length} files · Newest first</small></div><p class="muted">Sorted by post date · Melbourne time. Original filenames and repository visibility are preserved.</p>
+<div class="draft-list">${visible.length ? visible.map(post => `<form method="post" action="${base}/admin/posts/${post.filename}"><button class="draft-row"><span class="draft-copy"><span class="badge ${post.draft ? 'draft' : ''}">${post.date ? post.draft ? 'Repository draft' : Date.parse(post.date) > Date.now() ? 'Future-dated' : 'Public post' : 'Metadata unavailable'}</span><strong>${escape(post.title)}</strong>${post.date ? `<small><time datetime="${escape(post.date)}">${escape(dateLabel(post.date))}</time></small>` : '<small>Date unavailable · Listed last</small>'}<small>${escape(post.filename)}</small>${post.tags.length ? `<small>Tags: ${post.tags.map(escape).join(' · ')}</small>` : ''}<small>Open private revision</small></span></button></form>`).join('') : `<div class="empty"><h2>${query ? 'No matching posts.' : 'No posts here yet.'}</h2><p class="muted">${query ? 'Try a different search, or clear the search to see every post.' : 'Create a new post from the writing desk.'}</p><a class="button" href="${base}/admin/posts">Clear search</a></div>`}</div>`;
 }
 
 export function discovery(base) {

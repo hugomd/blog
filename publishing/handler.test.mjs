@@ -61,6 +61,16 @@ async function fixture(t) {
     if (url.origin === `https://${TEAM}` && url.pathname === '/cdn-cgi/access/certs') return Response.json({ keys: [jwk] });
     assert.equal(url.origin, 'https://api.github.com', 'Tests never contact a real external service');
     assert.equal(init.headers.Authorization, 'Bearer fixture-not-a-real-token');
+    if (url.pathname === '/graphql') {
+      const { variables } = JSON.parse(init.body);
+      const repository = {};
+      for (const [key, expression] of Object.entries(variables).filter(([key]) => key.startsWith('path'))) {
+        assert.ok(expression.startsWith('develop:content/post/'));
+        const content = f.files.get(expression.slice('develop:'.length));
+        repository[`post${key.slice(4)}`] = content ? { text: Buffer.from(content, 'base64').toString(), byteSize: Buffer.from(content, 'base64').length } : null;
+      }
+      return Response.json({ data: { repository } });
+    }
     const path = url.pathname.split('/contents/')[1];
     if (init.method === 'PUT') {
       const data = JSON.parse(init.body);
@@ -584,7 +594,7 @@ test('previews and unconfigured environments cannot publish even with a browser 
 test('existing posts are owner-only, searchable by filename, and open private resumable revisions', async t => {
   const f = await fixture(t);
   f.files.set('content/post/existing.fr.md', Buffer.from(ARCHIVE).toString('base64'));
-  f.files.set('content/post/another.md', Buffer.from(ARCHIVE).toString('base64'));
+  f.files.set('content/post/another.md', Buffer.from(ARCHIVE.replace('An existing post', 'A different post')).toString('base64'));
   f.files.set('content/post/picture.jpg', 'AA==');
   assert.equal((await f.call('/admin/posts')).status, 401);
   assert.equal((await f.call('/admin/posts', { native: true })).status, 401);
@@ -617,6 +627,38 @@ test('existing posts are owner-only, searchable by filename, and open private re
   for (const filename of ['index.md', '_index.md', 'existing%2fsecret.md', 'existing%252fsecret.md', 'image.jpg', 'foo..md']) {
     assert.equal((await f.form(`/admin/posts/${filename}`, {})).status, 400);
   }
+});
+
+test('archive shows front matter and sorts by actual post date, with unreadable metadata last', async t => {
+  const f = await fixture(t);
+  const add = (name, metadata) => f.files.set(`content/post/${name}`, Buffer.from(`---\n${metadata}\n---\n`).toString('base64'));
+  add('a-first-alphabetically.md', 'title: Earlier local date\ndate: 2026-01-02T00:00:00+11:00\ndraft: true\ntags: [quiet]');
+  add('z-newest.fr.md', 'title: "Newest <script> & café"\ndate: 2026-01-01T23:00:00Z\ntags: [travel, "<tag>"]');
+  add('b-tied.md', 'title: Equal instant\ndate: 2026-01-02T10:00:00+11:00');
+  add('invalid-date.md', 'title: Invalid calendar\ndate: 2026-02-30T00:00:00Z');
+  add('unreadable.md', 'title: [not, a, title]\ndate: 2026-01-01T00:00:00Z');
+  const response = await f.call('/admin/posts', { owner: true });
+  assert.equal(response.status, 200);
+  const html = await response.text();
+  const names = [...html.matchAll(/<form method="post" action="[^\"]*\/admin\/posts\/([^\"]+)"/g)].map(match => match[1]);
+  assert.deepEqual(names, ['b-tied.md', 'z-newest.fr.md', 'a-first-alphabetically.md', 'invalid-date.md', 'unreadable.md']);
+  assert.match(html, /Newest &lt;script&gt; &amp; café/);
+  assert.match(html, /Tags: travel · &lt;tag&gt;/);
+  assert.match(html, /<time datetime="2026-01-01T23:00:00Z">2 Jan 2026, 10:00 am AEDT<\/time>/);
+  assert.match(html, /Repository draft/);
+  assert.match(html, /Public post/);
+  assert.match(html, /Metadata unavailable/);
+  for (const [query, expected] of [['CAFÉ', ['z-newest.fr.md']], ['QUIET', ['a-first-alphabetically.md']], ['NEWEST.FR', ['z-newest.fr.md']], ['not present', []]]) {
+    const result = await (await f.call(`/admin/posts?q=${encodeURIComponent(query)}`, { owner: true })).text();
+    assert.deepEqual([...result.matchAll(/<form method="post" action="[^\"]*\/admin\/posts\/([^\"]+)"/g)].map(match => match[1]), expected);
+  }
+  // Browsing is read-only, even when metadata covers more than one GitHub batch.
+  for (let i = 0; i < 42; i++) add(`extra-${i}.md`, 'title: Older archive entry\ndate: 2010-01-01T00:00:00Z');
+  const large = await (await f.call('/admin/posts', { owner: true })).text();
+  assert.equal([...large.matchAll(/<button class="draft-row">/g)].length, 47);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM drafts').get().count, 0);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM post_sources').get().count, 0);
+  assert.equal(f.commits, 0);
 });
 
 test('publish update keeps the original translated filename and front matter, and can be edited again', async t => {

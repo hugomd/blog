@@ -1,5 +1,5 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { normalizeDraft, validateDraft, serializePost, slugFromTitle, readPost, serializeRevision } from './content.mjs';
+import { normalizeDraft, validateDraft, serializePost, slugFromTitle, readPost, readPostMetadata, serializeRevision } from './content.mjs';
 import { escape, page, draftPage, deskPage, postsPage, discovery } from './ui.mjs';
 
 const CLIENT = 'https://ia.net/writer';
@@ -310,7 +310,29 @@ export async function onRequest({ request, env }) {
       if (!result.ok) fail(502, 'GitHub could not list your existing posts. Your private drafts are still available from the desk.');
       const entries = await result.json();
       if (!Array.isArray(entries) || entries.length >= 1000) fail(502, 'GitHub could not return the complete post directory.');
-      const posts = entries.filter(entry => entry.type === 'file' && postFilename(entry.name)).map(entry => entry.name).sort();
+      const files = entries.filter(entry => entry.type === 'file' && postFilename(entry.name));
+      const posts = files.map(entry => ({ filename: entry.name, title: entry.name, date: null, tags: [], draft: null }));
+      const readable = posts.filter((_, index) => !(files[index].size > LIMIT));
+      const [owner, name] = api.repository.split('/');
+      // Batch known filenames instead of making one GitHub subrequest per post.
+      for (let offset = 0; offset < readable.length; offset += 40) {
+        const batch = readable.slice(offset, offset + 40);
+        const query = `query($owner: String!, $name: String!${batch.map((_, i) => `, $path${i}: String!`).join('')}) { repository(owner: $owner, name: $name) { ${batch.map((_, i) => `post${i}: object(expression: $path${i}) { ... on Blob { text byteSize } }`).join(' ')} } }`;
+        const metadata = await fetch('https://api.github.com/graphql', {
+          method: 'POST', headers: { ...api.headers, 'Content-Type': 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15000),
+          body: JSON.stringify({ query, variables: { owner, name, ...Object.fromEntries(batch.map((post, i) => [`path${i}`, `${api.branch}:content/post/${post.filename}`])) } }),
+        });
+        if (!metadata.ok) fail(502, 'GitHub could not load post metadata. Try again shortly.');
+        const data = await metadata.json();
+        if (!data.data?.repository) fail(502, 'GitHub could not load post metadata. Try again shortly.');
+        for (const [i, post] of batch.entries()) {
+          const blob = data.data.repository[`post${i}`];
+          if (!blob || typeof blob.text !== 'string' || blob.byteSize > LIMIT) continue;
+          try { Object.assign(post, readPostMetadata(blob.text)); }
+          catch (error) { if (error.status !== 400) throw error; }
+        }
+      }
+      posts.sort((a, b) => ((b.date ? Date.parse(b.date) : -Infinity) - (a.date ? Date.parse(a.date) : -Infinity)) || a.filename.localeCompare(b.filename));
       return html('Existing posts', postsPage(posts, base, (url.searchParams.get('q') || '').slice(0, 150)));
     }
     const post = path.match(/^\/admin\/posts\/([^/]+)$/);

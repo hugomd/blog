@@ -35,7 +35,13 @@ GitHub publishing is disabled.
 
 ## Edit an existing post
 
-Open **Existing posts** from the desk, search by filename, then open a post.
+Open **Existing posts** from the desk, search by title, tag or filename, then open
+a post. Rows show the title, post date in Melbourne time, tags, repository
+visibility and original filename. Posts sort newest first by their front-matter
+date, comparing timezone-aware instants; equal dates sort by filename. Unreadable
+metadata is labelled explicitly and listed last, without hiding the file.
+Metadata is read from GitHub in batches, without creating private drafts or
+changing the database just to browse the archive.
 The archive is read from the configured GitHub branch, not from the draft database
 or rendered blog. Opening a post creates a private revision; reopening it resumes
 that revision until its update is sent. **Save revision** stays in D1;

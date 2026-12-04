@@ -120,6 +120,20 @@ export function readPost(content, filename) {
   return checkDraft({ title: fields.title, body, slug, date: fields.date, description: fields.description ?? '', tags: fields.tags ?? [], toc: fields.toc ?? false, cover: fields.cover ?? '' }, true, true);
 }
 
+/** Archive metadata does not require an otherwise editable post body or slug. */
+export function readPostMetadata(content) {
+  if (typeof content !== 'string' || new TextEncoder().encode(content).length > MAX_BODY_BYTES) fail('Post file exceeds 256 KiB.');
+  const { fields, document } = extractFrontMatter(content, true);
+  if (!document) fail('Existing posts need YAML front matter.');
+  const tags = fields.tags ?? [];
+  if (!Array.isArray(tags) || tags.length > 30) fail('tags must be an array with at most 30 strings.');
+  if (fields.draft !== undefined && typeof fields.draft !== 'boolean') fail('draft must be a boolean.');
+  return {
+    title: stringField(fields.title, 'title', 200, true), date: checkDate(fields.date, true),
+    tags: tags.map(tag => stringField(tag, 'tag', 80, true)), draft: fields.draft ?? false,
+  };
+}
+
 /** Change only edited form fields; body-only edits retain the exact header. */
 export function serializeRevision(input, source, filename) {
   const draft = checkDraft(input, false, true);
