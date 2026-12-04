@@ -346,7 +346,8 @@ test('deletion racing a save or publication never removes a newer edit or a sent
       assert.equal(JSON.parse(f.row(id).content).body, `Concurrent ${intent}`);
       assert.equal((await f.call(path, { owner: true })).status, 200);
     } else {
-      assert.equal(saved.status, 409);
+      // Deletion can finish before the first read (404) or after it (409).
+      assert.ok([404, 409].includes(saved.status), `Expected a rejected save, got ${saved.status}`);
       assert.equal(deleted.status, 303);
       assert.equal((await f.call(path, { owner: true })).status, 404);
       assert.equal(Buffer.from(f.files.get(`content/post/${intent}.md`), 'base64').toString(), ARCHIVE);
