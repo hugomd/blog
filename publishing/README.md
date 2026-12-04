@@ -22,6 +22,17 @@ filter underline; After hours switches to aubergine and muted orchid with the
 device's dark-mode preference. Both use text-led navigation without decorative
 icons or downloaded fonts. Forms and filters work without JavaScript.
 
+**Drafts & activity** and **Existing posts** are peer tabs in the desk. The
+archive stays in GitHub; opening a post imports only the private revision you
+want to edit, rather than creating private drafts for every existing post.
+
+Saved private drafts offer **Delete draft**; imported revisions offer **Delete
+revision**. A separate confirmation page identifies what will be permanently
+removed. Deleting a revision also removes its private baseline, never the
+original GitHub post. Deletion requires the current saved version and is blocked
+once publication starts or completes. It works without JavaScript and even when
+GitHub publishing is disabled.
+
 ## Edit an existing post
 
 Open **Existing posts** from the desk, search by filename, then open a post.

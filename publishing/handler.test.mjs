@@ -273,6 +273,87 @@ test('reserved bundle slugs cannot enter through capture, browser edits or legac
   assert.equal(f.commits, 0);
 });
 
+test('confirmed deletion removes only the selected private draft or revision, never its GitHub post', async t => {
+  const f = await fixture(t);
+  const keep = await f.create('A different draft to keep.');
+  const plain = await f.create();
+  const revision = await f.openPost();
+  const original = f.files.get('content/post/existing.fr.md');
+  f.env.PUBLISHING_ALLOW_PUBLISH = 'false';
+  for (const { path, id } of [plain, revision]) {
+    const editor = await (await f.call(path, { owner: true })).text();
+    assert.ok(editor.includes(`href="${BASE}${path}/delete"`));
+    const confirmation = await f.call(`${path}/delete`, { owner: true });
+    assert.equal(confirmation.status, 200);
+    assert.match(await confirmation.text(), /This cannot be undone/);
+    assert.equal((await f.call(`${path}/delete`, { owner: true, method: 'HEAD' })).status, 200);
+    assert.ok(f.row(id), 'GET and HEAD never delete a draft');
+    const deleted = await f.form(`${path}/delete`, { version: f.row(id).version, confirm: 'delete' });
+    assert.equal(deleted.status, 303, await deleted.text());
+    assert.equal(deleted.headers.get('Location'), `${BASE}/admin/?deleted=1`);
+    assert.equal((await f.call(path, { owner: true })).status, 404);
+    assert.equal((await f.form(`${path}/delete`, { version: 1, confirm: 'delete' })).status, 404);
+  }
+  assert.ok(f.row(keep.id));
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS count FROM post_sources').get().count, 0);
+  assert.equal(f.files.get('content/post/existing.fr.md'), original);
+  assert.equal(f.commits, 0);
+  const desk = await (await f.call('/admin/?deleted=1', { owner: true })).text();
+  assert.match(desk, /Draft deleted\. Nothing on GitHub was changed/);
+  assert.ok(desk.includes(`${BASE}${keep.path}`));
+  assert.equal(desk.includes(`${BASE}${plain.path}`), false);
+});
+
+test('draft deletion requires owner, same origin, confirmation and the current saved version', async t => {
+  const f = await fixture(t);
+  const { path, id } = await f.openPost();
+  const deletion = `${path}/delete`;
+  const values = { version: 1, confirm: 'delete' };
+  assert.equal((await f.call(deletion)).status, 401);
+  assert.equal((await f.form(deletion, values, { owner: false })).status, 401);
+  assert.equal((await f.form(deletion, values, { headers: { Origin: 'https://other.example' } })).status, 403);
+  assert.equal((await f.form(deletion, values, { headers: {} })).status, 403);
+  assert.equal((await f.form(deletion, { version: 1 })).status, 400);
+  assert.equal((await f.form(path, f.fields(id, { body: 'Newer words must survive.' }))).status, 303);
+  assert.equal((await f.form(deletion, values)).status, 409);
+  assert.equal(JSON.parse(f.row(id).content).body, 'Newer words must survive.');
+  assert.equal((await f.call(deletion, { owner: true })).status, 200);
+  assert.equal((await f.form(path, f.fields(id, { intent: 'publish' }))).status, 303);
+  for (const method of ['GET', 'POST']) {
+    const result = method === 'GET' ? await f.call(deletion, { owner: true }) : await f.form(deletion, { version: f.row(id).version, confirm: 'delete' });
+    assert.equal(result.status, 409);
+  }
+  assert.equal(f.row(id).status, 'published');
+  assert.equal((await f.call(path, { owner: true }).then(r => r.text())).includes(`${path}/delete`), false);
+  const uncertain = await f.create('Keep the uncertain publication.');
+  f.failAfterWrite = true;
+  assert.equal((await f.form(uncertain.path, f.fields(uncertain.id, { intent: 'publish' }))).status, 503);
+  assert.equal((await f.form(`${uncertain.path}/delete`, { version: f.row(uncertain.id).version, confirm: 'delete' })).status, 409);
+  assert.equal(f.row(uncertain.id).status, 'publishing');
+});
+
+test('deletion racing a save or publication never removes a newer edit or a sent post', async t => {
+  const f = await fixture(t);
+  for (const intent of ['save', 'publish']) {
+    const { path, id } = await f.openPost(`${intent}.md`);
+    const fields = f.fields(id, { body: `Concurrent ${intent}`, intent });
+    const [saved, deleted] = await Promise.all([
+      f.form(path, fields),
+      f.form(`${path}/delete`, { version: fields.version, confirm: 'delete' }),
+    ]);
+    if (saved.status === 303) {
+      assert.equal(deleted.status, 409);
+      assert.equal(JSON.parse(f.row(id).content).body, `Concurrent ${intent}`);
+      assert.equal((await f.call(path, { owner: true })).status, 200);
+    } else {
+      assert.equal(saved.status, 409);
+      assert.equal(deleted.status, 303);
+      assert.equal((await f.call(path, { owner: true })).status, 404);
+      assert.equal(Buffer.from(f.files.get(`content/post/${intent}.md`), 'base64').toString(), ARCHIVE);
+    }
+  }
+});
+
 test('bad formats and oversized or unsupported post requests fail without writes', async t => {
   const f = await fixture(t);
   for (const properties of [{ content: [{ html: '<b>HTML</b>' }] }, { content: ['okay'], photo: ['image'] }, { content: ['okay'], 'post-status': ['published'] }, {}]) {

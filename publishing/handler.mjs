@@ -372,19 +372,35 @@ export async function onRequest({ request, env }) {
       const { results: tokens } = await db.prepare('SELECT * FROM tokens WHERE expires_at > ? ORDER BY created_at DESC').bind(seconds()).all();
       const status = url.searchParams.get('status');
       const filter = ['draft', 'publishing', 'published'].includes(status) ? status : 'all';
-      return html('Your writing desk', deskPage(drafts, tokens, base, filter, publishEnabled(env)));
+      return html('Your writing desk', deskPage(drafts, tokens, base, filter, publishEnabled(env), url.searchParams.get('deleted') === '1'));
     }
     const revoke = path.match(/^\/admin\/tokens\/([a-f0-9]{64})\/revoke$/);
     if (revoke && request.method === 'POST') {
       await db.prepare('DELETE FROM tokens WHERE hash = ?').bind(revoke[1]).run();
       return redirect(`${base}/admin/`);
     }
-    const match = path.match(/^\/admin\/drafts\/([a-f0-9]{64})(\/publish)?$/);
+    const match = path.match(/^\/admin\/drafts\/([a-f0-9]{64})(\/publish|\/delete)?$/);
     if (match && ['GET', 'POST'].includes(request.method)) {
       let row = await db.prepare('SELECT * FROM drafts WHERE id = ?').bind(match[1]).first();
       if (!row) fail(404, 'Draft not found.');
       const source = await db.prepare('SELECT * FROM post_sources WHERE draft_id = ?').bind(row.id).first();
       const render = (details, status = 200) => html('Review draft', draftPage({ ...details, source }, base, publishEnabled(env)), status);
+      if (match[2] === '/delete') {
+        if (row.status !== 'draft') fail(409, 'Only private drafts can be deleted. Confirm any pending publication first; published posts cannot be deleted here.');
+        if (request.method === 'GET') return render({ ...row, confirmDelete: true });
+        const data = await payload(request);
+        const version = Number(first(data.version));
+        if (!Number.isSafeInteger(version) || version !== row.version) fail(409, 'This draft changed in another tab. Review it again before deleting.');
+        if (first(data.confirm) !== 'delete') fail(400, 'Confirm deletion from the draft’s confirmation page.');
+        // Remove the private baseline and draft atomically. Both statements
+        // check the version and state so a racing save/publication wins safely.
+        const results = await db.batch([
+          db.prepare("DELETE FROM post_sources WHERE draft_id = ? AND EXISTS (SELECT 1 FROM drafts WHERE id = ? AND version = ? AND status = 'draft')").bind(row.id, row.id, version),
+          db.prepare("DELETE FROM drafts WHERE id = ? AND version = ? AND status = 'draft'").bind(row.id, version),
+        ]);
+        if (!results[1].meta.changes) fail(409, 'This draft changed in another tab. Review it again before deleting.');
+        return redirect(`${base}/admin/?deleted=1`);
+      }
       if (request.method === 'GET' && !match[2]) {
         let postFile, postError;
         try { postFile = source ? serializeRevision(JSON.parse(row.content), source.source, source.path.split('/').at(-1)) : serializePost(JSON.parse(row.content)); } catch (error) {
