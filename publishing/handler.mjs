@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { normalizeDraft, validateDraft, serializePost } from './content.mjs';
-import { escape, page, draftPage } from './ui.mjs';
+import { escape, page, draftPage, discovery } from './ui.mjs';
 
 const CLIENT = 'https://ia.net/writer';
 const CALLBACK = 'https://ia.net/writer/indieauth/redirect';
@@ -150,8 +150,9 @@ export async function onRequest({ request, env }) {
     admin = path === '/admin' || path.startsWith('/admin/');
     const db = env.PUBLISHING;
     if (!db) fail(503, 'The publishing database is not configured.');
+    const Link = `<${base}/micropub>; rel="micropub", <${base}/auth>; rel="authorization_endpoint", <${base}/token>; rel="token_endpoint", <${base}/metadata>; rel="indieauth-metadata"`;
     const html = (title, body, status = 200) => response(status, page(title, body, base), 'text/html', {
-      Link: `<${base}/micropub>; rel="micropub", <${base}/auth>; rel="authorization_endpoint", <${base}/token>; rel="token_endpoint", <${base}/metadata>; rel="indieauth-metadata"`,
+      Link,
       // The submitting page's form-action also governs the POST's redirect.
       // Only app approval may leave this origin, and only for the fixed callback.
       ...(path === '/admin/authorize' ? { 'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${CALLBACK}; base-uri 'none'; frame-ancestors 'none'` } : {}),
@@ -170,7 +171,9 @@ export async function onRequest({ request, env }) {
       code_challenge_methods_supported: ['S256'], token_endpoint_auth_methods_supported: ['none'],
       scopes_supported: ['create'], authorization_response_iss_parameter_supported: true,
     });
-    if (path === '/' && request.method === 'GET') return html('Connect iA Writer', `<p class="eyebrow">Hugo’s Blog · Publishing</p><h1>A small desk for your words.</h1><p>Write in iA Writer, send a draft, and review it here before publishing.</p><h2>Connect once</h2><p>In iA Writer, add a Micropub account with this website URL:</p><pre>${escape(identity)}</pre><p><a class="button" href="${base}/admin/">Open your writing desk</a></p><p class="muted">Text and Markdown only for now. Hugo shortcodes are kept as written. Draft content is never exposed by this public connection page.</p>`);
+    // iA Writer cannot pass Cloudflare Access, so this URL stays public but
+    // carries only machine-readable discovery. Instructions live in the desk.
+    if (path === '/' && request.method === 'GET') return response(200, discovery(base), 'text/html', { Link });
     if (path === '/auth' && request.method === 'GET') {
       const params = url.searchParams;
       if (params.get('client_id') !== CLIENT || params.get('redirect_uri') !== CALLBACK || params.get('response_type') !== 'code'
@@ -270,7 +273,7 @@ export async function onRequest({ request, env }) {
     if (['/admin', '/admin/'].includes(path) && request.method === 'GET') {
       const { results: drafts } = await db.prepare('SELECT * FROM drafts ORDER BY updated_at DESC LIMIT 100').all();
       const { results: tokens } = await db.prepare('SELECT * FROM tokens WHERE expires_at > ? ORDER BY created_at DESC').bind(seconds()).all();
-      return html('Your drafts', `<p class="eyebrow">Hugo’s Blog · Writing</p><h1>Your words, at your pace.</h1><p>Send a draft from iA Writer, then finish the details here.</p><h2>Recent drafts</h2>${drafts.length ? drafts.map(row => `<a class="draft" href="${base}/admin/drafts/${row.id}"><strong>${escape(JSON.parse(row.content).title)}</strong><small>${escape(row.status)} · ${escape(row.updated_at.slice(0, 16).replace('T', ' '))} UTC</small></a>`).join('') : '<p class="notice">No drafts yet. In iA Writer, publish a new draft to your connected account. It will appear here without touching GitHub.</p>'}<h2>Connected apps</h2>${tokens.length ? tokens.map(token => `<div class="token"><span>iA Writer<br><small>Connected ${new Date(token.created_at * 1000).toISOString().slice(0, 10)} · expires ${new Date(token.expires_at * 1000).toISOString().slice(0, 10)}</small></span><form method="post" action="${base}/admin/tokens/${token.hash}/revoke"><button>Disconnect</button></form></div>`).join('') : '<p class="muted">No connected apps. <a href="'+base+'/">Connection instructions</a></p>'}`);
+      return html('Your drafts', `<p class="eyebrow">Hugo’s Blog · Writing</p><h1>Your words, at your pace.</h1><p>Send a draft from iA Writer, then finish the details here.</p><h2>Recent drafts</h2>${drafts.length ? drafts.map(row => `<a class="draft" href="${base}/admin/drafts/${row.id}"><strong>${escape(JSON.parse(row.content).title)}</strong><small>${escape(row.status)} · ${escape(row.updated_at.slice(0, 16).replace('T', ' '))} UTC</small></a>`).join('') : '<p class="notice">No drafts yet. In iA Writer, publish a new draft to your connected account. It will appear here without touching GitHub.</p>'}<h2>Connected apps</h2>${tokens.length ? tokens.map(token => `<div class="token"><span>iA Writer<br><small>Connected ${new Date(token.created_at * 1000).toISOString().slice(0, 10)} · expires ${new Date(token.expires_at * 1000).toISOString().slice(0, 10)}</small></span><form method="post" action="${base}/admin/tokens/${token.hash}/revoke"><button>Disconnect</button></form></div>`).join('') : '<p class="muted">No connected apps.</p>'}<h2>Connect iA Writer</h2><p>In iA Writer, add a Micropub account with this website URL, then approve it here:</p><pre>${escape(identity)}</pre><p class="muted">Text and Markdown only for now. Hugo shortcodes are kept as written.</p>`);
     }
     const revoke = path.match(/^\/admin\/tokens\/([a-f0-9]{64})\/revoke$/);
     if (revoke && request.method === 'POST') {

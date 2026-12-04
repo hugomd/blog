@@ -9,6 +9,11 @@ export function page(title, body, base) {
 </style></head><body><nav><a href="${base}/admin/">Writing</a><a href="/">Back to blog</a></nav><main>${body}</main><footer>Private drafts stay out of GitHub until you publish. A GitHub commit starts the normal Cloudflare build; it does not mean the post is live yet.</footer></body></html>`;
 }
 
+export function discovery(base) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow,noarchive"><title></title>
+<link rel="micropub" href="${base}/micropub"><link rel="authorization_endpoint" href="${base}/auth"><link rel="token_endpoint" href="${base}/token"><link rel="indieauth-metadata" href="${base}/metadata"></head><body></body></html>`;
+}
+
 export function draftPage(row, base, enabled) {
   const draft = JSON.parse(row.content);
   const path = `${base}/admin/drafts/${row.id}`;

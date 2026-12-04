@@ -85,6 +85,11 @@ test('public discovery uses absolute canonical URLs and exposes no private data'
   assert.ok(html.includes(`<link rel="micropub" href="${BASE}/micropub">`));
   assert.ok(received.headers.get('Link').includes(`<${BASE}/token>`));
   assert.equal(html.includes(TOKEN), false);
+  // Connection instructions are only on the Access-protected desk.
+  assert.equal(html.includes('iA Writer'), false);
+  assert.match(html, /<body><\/body>/);
+  assert.equal(received.headers.get('X-Robots-Tag'), 'noindex, nofollow, noarchive');
+  assert.ok((await (await f.call('/admin/', { owner: true })).text()).includes(`<pre>${BASE}/</pre>`));
   const head = await f.call('/', { method: 'HEAD' });
   assert.equal(head.status, 200); assert.equal(await head.text(), '');
   assert.match(received.headers.get('Cache-Control'), /no-store/);
