@@ -38,3 +38,13 @@ CREATE TABLE IF NOT EXISTS drafts (
   updated_at TEXT NOT NULL,
   github_url TEXT
 );
+-- Immutable GitHub baseline for an existing post's private revision.
+CREATE TABLE IF NOT EXISTS post_sources (
+  draft_id TEXT PRIMARY KEY REFERENCES drafts(id),
+  repository TEXT NOT NULL,
+  branch TEXT NOT NULL,
+  path TEXT NOT NULL,
+  sha TEXT NOT NULL,
+  source TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS post_sources_path ON post_sources(repository, branch, path);

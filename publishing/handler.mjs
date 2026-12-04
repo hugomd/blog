@@ -1,6 +1,6 @@
 import { createRemoteJWKSet, jwtVerify } from 'jose';
-import { normalizeDraft, validateDraft, serializePost } from './content.mjs';
-import { escape, page, draftPage, discovery } from './ui.mjs';
+import { normalizeDraft, validateDraft, serializePost, slugFromTitle, readPost, serializeRevision } from './content.mjs';
+import { escape, page, draftPage, deskPage, postsPage, discovery } from './ui.mjs';
 
 const CLIENT = 'https://ia.net/writer';
 const CALLBACK = 'https://ia.net/writer/indieauth/redirect';
@@ -93,40 +93,74 @@ function publishEnabled(env) {
     && (!env.CF_PAGES_BRANCH || env.CF_PAGES_BRANCH === (env.PUBLISHING_GITHUB_BRANCH || 'develop'));
 }
 
-async function publish(row, env, db) {
+const postFilename = name => typeof name === 'string' && /^[a-z0-9]+(?:[-.][a-z0-9]+)*\.md$/.test(name) && name !== 'index.md' && name.length <= 150;
+
+function github(env) {
+  const repository = env.PUBLISHING_GITHUB_REPOSITORY || 'hugomd/blog';
+  const branch = env.PUBLISHING_GITHUB_BRANCH || 'develop';
+  if (!env.PUBLISHING_GITHUB_TOKEN || !/^[\w.-]+\/[\w.-]+$/.test(repository)) fail(503, 'GitHub access is not configured.');
+  const headers = { Authorization: `Bearer ${env.PUBLISHING_GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'hugomd-blog-publishing' };
+  return { repository, branch, headers, endpoint: `https://api.github.com/repos/${repository}/contents/content/post` };
+}
+
+async function githubPost(api, filename) {
+  const result = await fetch(`${api.endpoint}/${filename}?ref=${encodeURIComponent(api.branch)}`, { headers: api.headers, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+  if (result.status === 404) fail(404, 'This post no longer exists on GitHub.');
+  if (!result.ok) fail(502, 'GitHub could not load this post. Try again shortly.');
+  const data = await result.json();
+  if (data.type !== 'file' || data.encoding !== 'base64' || typeof data.content !== 'string' || !/^[a-f0-9]{40}$/.test(data.sha)) fail(502, 'GitHub did not return a supported post file.');
+  if (data.size > LIMIT || data.content.length > LIMIT * 1.5) fail(413, 'Post files must be smaller than 256 KiB.');
+  let source;
+  try { source = new TextDecoder('utf-8', { fatal: true }).decode(Uint8Array.from(atob(data.content.replace(/\s/g, '')), c => c.charCodeAt(0))); }
+  catch { fail(400, 'This post is not valid UTF-8 text.'); }
+  return { source, sha: data.sha };
+}
+
+function draftInput(data, previous) {
+  const body = first(data.body);
+  return {
+    title: first(data.title) || '', slug: first(data.slug) || '', date: first(data.date) || '',
+    description: first(data.description) || '',
+    body: typeof body === 'string' && previous && body.replaceAll('\r\n', '\n') === previous.body.replaceAll('\r\n', '\n') ? previous.body : body || '',
+    tags: (first(data.tags) || '').split(/\r?\n/).map(tag => tag.trim()).filter(Boolean),
+    cover: first(data.cover) || '', toc: first(data.toc) === 'true',
+  };
+}
+
+async function publish(row, env, db, source) {
   if (!publishEnabled(env)) fail(503, 'GitHub publishing is disabled in this environment.');
   if (row.status === 'published') return;
-  const draft = validateDraft(JSON.parse(row.content));
-  const file = serializePost(draft);
+  const { repository, branch, headers, endpoint: directory } = github(env);
+  if (source && (source.repository !== repository || source.branch !== branch || !postFilename(source.path.slice('content/post/'.length)) || !source.path.startsWith('content/post/'))) fail(409, 'This revision belongs to a different repository or branch. No file was changed.');
+  const draft = JSON.parse(row.content);
+  const file = source ? serializeRevision(draft, source.source, source.path.split('/').at(-1)) : serializePost(draft);
   if (row.status === 'draft') {
     const locked = await db.prepare("UPDATE drafts SET status = 'publishing' WHERE id = ? AND version = ? AND status = 'draft' RETURNING id").bind(row.id, row.version).first();
     if (!locked) fail(409, 'This draft changed in another tab. Reload before publishing.');
   }
-  const repository = env.PUBLISHING_GITHUB_REPOSITORY || 'hugomd/blog';
-  const branch = env.PUBLISHING_GITHUB_BRANCH || 'develop';
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repository)) fail(503, 'Invalid GitHub repository configuration.');
-  const path = `content/post/${draft.slug}.md`;
-  const endpoint = `https://api.github.com/repos/${repository}/contents/${path}`;
-  const headers = { Authorization: `Bearer ${env.PUBLISHING_GITHUB_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'hugomd-blog-publishing' };
+  const path = source ? source.path : `content/post/${draft.slug}.md`;
+  const endpoint = `${directory}/${path.split('/').at(-1)}`;
   const expected = b64(encoder.encode(file));
+  async function conflict() {
+    const unlocked = await db.prepare("UPDATE drafts SET status = 'draft' WHERE id = ? AND version = ? AND status = 'publishing' RETURNING id").bind(row.id, row.version).first();
+    if (!unlocked) fail(409, 'This draft changed in another tab. Reload to check its publication status.');
+    fail(409, source ? 'This post changed or was deleted on GitHub since you opened it. Your revision is saved privately. Compare it with GitHub before updating; no newer work was overwritten.' : 'That filename already exists on GitHub with different content. Choose a different slug; no file was overwritten.');
+  }
   async function existing() {
     const result = await fetch(`${endpoint}?ref=${encodeURIComponent(branch)}`, { headers, redirect: 'manual', signal: AbortSignal.timeout(15000) });
-    if (result.status === 404) return false;
+    if (result.status === 404) { if (source) await conflict(); return false; }
     if (!result.ok) fail(502, 'GitHub could not confirm this post. Your draft is saved; retry publication.');
     const data = await result.json();
-    if (data.type !== 'file' || data.encoding !== 'base64' || data.content?.replace(/\s/g, '') !== expected) {
-      const unlocked = await db.prepare("UPDATE drafts SET status = 'draft' WHERE id = ? AND version = ? AND status = 'publishing' RETURNING id").bind(row.id, row.version).first();
-      if (!unlocked) fail(409, 'This draft changed in another tab. Reload to check its publication status.');
-      fail(409, 'That filename already exists on GitHub with different content. Choose a different slug; no file was overwritten.');
-    }
-    return true;
+    if (data.type === 'file' && data.encoding === 'base64' && data.content?.replace(/\s/g, '') === expected) return true;
+    if (source && data.type === 'file' && data.encoding === 'base64' && data.sha === source.sha) return false;
+    await conflict();
   }
   if (!await existing()) {
     const created = await fetch(endpoint, { method: 'PUT', headers: { ...headers, 'Content-Type': 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(15000),
-      body: JSON.stringify({ message: `Publish: ${draft.title}`, content: expected, branch }) });
-    if (created.status !== 201) {
-      // A racing retry may already have created this exact file. Never send a sha
-      // to the Contents API: this bridge cannot overwrite an existing post.
+      body: JSON.stringify({ message: `${source ? 'Update' : 'Publish'}: ${draft.title}`, content: expected, branch, ...(source ? { sha: source.sha } : {}) }) });
+    if (created.status !== (source ? 200 : 201)) {
+      // Only imported revisions send their immutable baseline SHA. A racing
+      // retry is successful only if GitHub now contains the exact target file.
       if (![409, 422].includes(created.status) || !await existing()) fail(502, 'GitHub did not confirm publication. Your draft is frozen safely; retry to check for the commit.');
     }
   }
@@ -270,10 +304,75 @@ export async function onRequest({ request, env }) {
       callback.searchParams.set('code', code); callback.searchParams.set('state', pending.state); callback.searchParams.set('iss', identity);
       return response(303, null, 'text/plain', { Location: callback.href, 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'none'" });
     }
+    if (path === '/admin/posts' && request.method === 'GET') {
+      const api = github(env);
+      const result = await fetch(`${api.endpoint}?ref=${encodeURIComponent(api.branch)}`, { headers: api.headers, redirect: 'manual', signal: AbortSignal.timeout(15000) });
+      if (!result.ok) fail(502, 'GitHub could not list your existing posts. Your private drafts are still available from the desk.');
+      const entries = await result.json();
+      if (!Array.isArray(entries) || entries.length >= 1000) fail(502, 'GitHub could not return the complete post directory.');
+      const posts = entries.filter(entry => entry.type === 'file' && postFilename(entry.name)).map(entry => entry.name).sort();
+      return html('Existing posts', postsPage(posts, base, (url.searchParams.get('q') || '').slice(0, 150)));
+    }
+    const post = path.match(/^\/admin\/posts\/([^/]+)$/);
+    if (post && request.method === 'POST') {
+      const filename = post[1];
+      if (!postFilename(filename)) fail(400, 'Choose a Markdown post from the existing-posts list.');
+      const data = await payload(request);
+      const from = first(data.from);
+      if (from !== undefined && (typeof from !== 'string' || !/^[a-f0-9]{64}$/.test(from))) fail(400, 'Open the latest version from your saved revision.');
+      const api = github(env);
+      const filePath = `content/post/${filename}`;
+      const previous = await db.prepare('SELECT drafts.id, drafts.status FROM drafts JOIN post_sources ON drafts.id = post_sources.draft_id WHERE repository = ? AND branch = ? AND path = ? ORDER BY drafts.rowid DESC LIMIT 1').bind(api.repository, api.branch, filePath).first();
+      if (previous && previous.status !== 'published' && (from !== previous.id || previous.status === 'publishing')) return redirect(`${base}/admin/drafts/${previous.id}`);
+      const { source, sha } = await githubPost(api, filename);
+      const content = readPost(source, filename);
+      const id = await digest(JSON.stringify([api.repository, api.branch, filePath, sha, previous?.id || '']));
+      const now = new Date().toISOString();
+      // Import the draft and its immutable baseline together, including racing opens.
+      await db.batch([
+        db.prepare('INSERT INTO drafts (id, source_hash, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING').bind(id, `revision:${id}`, JSON.stringify(content), now, now),
+        db.prepare('INSERT INTO post_sources (draft_id, repository, branch, path, sha, source) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(draft_id) DO NOTHING').bind(id, api.repository, api.branch, filePath, sha, source),
+      ]);
+      return redirect(`${base}/admin/drafts/${id}`);
+    }
+    if (path === '/admin/new' && ['GET', 'POST'].includes(request.method)) {
+      if (request.method === 'GET') {
+        const content = { title: '', body: '', slug: '', date: new Date().toISOString(), description: '', tags: [], cover: '', toc: false };
+        return html('New post', draftPage({ id: random(), isNew: true, content: JSON.stringify(content) }, base, publishEnabled(env)));
+      }
+      const data = await payload(request);
+      const id = first(data.id);
+      if (!/^[a-f0-9]{64}$/.test(id || '')) fail(400, 'Open a new post from the writing desk before saving.');
+      // A repeated submission reopens the first saved version; it never creates
+      // a second draft or publishes newer edits from an old browser form.
+      const existing = await db.prepare('SELECT * FROM drafts WHERE id = ?').bind(id).first();
+      if (existing) return redirect(`${base}/admin/drafts/${id}`);
+      const input = draftInput(data);
+      let draft;
+      const intent = first(data.intent);
+      try {
+        if (!['save', 'publish'].includes(intent)) fail(400, 'Choose Save draft or Publish to blog.');
+        if (!input.slug) input.slug = slugFromTitle(input.title) || id.slice(0, 12);
+        draft = validateDraft(input);
+      } catch (error) {
+        if (error.status !== 400) throw error;
+        return html('Correct post details', draftPage({ id, isNew: true, content: JSON.stringify(input), error: error.message }, base, publishEnabled(env)), 400);
+      }
+      if (intent === 'publish' && !publishEnabled(env)) {
+        return html('Publishing disabled', draftPage({ id, isNew: true, content: JSON.stringify(input), error: 'Publishing is disabled. Choose Save draft to keep these words privately.' }, base, false), 503);
+      }
+      const now = new Date().toISOString();
+      const row = await db.prepare('INSERT INTO drafts (id, source_hash, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING RETURNING *')
+        .bind(id, `browser:${id}`, JSON.stringify(draft), now, now).first();
+      if (row && intent === 'publish') await publish(row, env, db);
+      return redirect(`${base}/admin/drafts/${id}${row && intent === 'save' ? '?saved=1' : ''}`);
+    }
     if (['/admin', '/admin/'].includes(path) && request.method === 'GET') {
       const { results: drafts } = await db.prepare('SELECT * FROM drafts ORDER BY updated_at DESC LIMIT 100').all();
       const { results: tokens } = await db.prepare('SELECT * FROM tokens WHERE expires_at > ? ORDER BY created_at DESC').bind(seconds()).all();
-      return html('Your drafts', `<p class="eyebrow">Hugo’s Blog · Writing</p><h1>Your words, at your pace.</h1><p>Send a draft from iA Writer, then finish the details here.</p><h2>Recent drafts</h2>${drafts.length ? drafts.map(row => `<a class="draft" href="${base}/admin/drafts/${row.id}"><strong>${escape(JSON.parse(row.content).title)}</strong><small>${escape(row.status)} · ${escape(row.updated_at.slice(0, 16).replace('T', ' '))} UTC</small></a>`).join('') : '<p class="notice">No drafts yet. In iA Writer, publish a new draft to your connected account. It will appear here without touching GitHub.</p>'}<h2>Connected apps</h2>${tokens.length ? tokens.map(token => `<div class="token"><span>iA Writer<br><small>Connected ${new Date(token.created_at * 1000).toISOString().slice(0, 10)} · expires ${new Date(token.expires_at * 1000).toISOString().slice(0, 10)}</small></span><form method="post" action="${base}/admin/tokens/${token.hash}/revoke"><button>Disconnect</button></form></div>`).join('') : '<p class="muted">No connected apps.</p>'}<h2>Connect iA Writer</h2><p>In iA Writer, add a Micropub account with this website URL, then approve it here:</p><pre>${escape(identity)}</pre><p class="muted">Text and Markdown only for now. Hugo shortcodes are kept as written.</p>`);
+      const status = url.searchParams.get('status');
+      const filter = ['draft', 'publishing', 'published'].includes(status) ? status : 'all';
+      return html('Your writing desk', deskPage(drafts, tokens, base, filter, publishEnabled(env)));
     }
     const revoke = path.match(/^\/admin\/tokens\/([a-f0-9]{64})\/revoke$/);
     if (revoke && request.method === 'POST') {
@@ -284,38 +383,41 @@ export async function onRequest({ request, env }) {
     if (match && ['GET', 'POST'].includes(request.method)) {
       let row = await db.prepare('SELECT * FROM drafts WHERE id = ?').bind(match[1]).first();
       if (!row) fail(404, 'Draft not found.');
+      const source = await db.prepare('SELECT * FROM post_sources WHERE draft_id = ?').bind(row.id).first();
+      const render = (details, status = 200) => html('Review draft', draftPage({ ...details, source }, base, publishEnabled(env)), status);
       if (request.method === 'GET' && !match[2]) {
         let postFile, postError;
-        try { postFile = serializePost(JSON.parse(row.content)); } catch (error) {
+        try { postFile = source ? serializeRevision(JSON.parse(row.content), source.source, source.path.split('/').at(-1)) : serializePost(JSON.parse(row.content)); } catch (error) {
           if (error.status !== 400) throw error;
           postError = `Correct the post details before publication: ${error.message}`;
         }
-        return html('Review draft', draftPage({ ...row, postFile, postError, saved: url.searchParams.get('saved') === '1' }, base, publishEnabled(env)));
+        return render({ ...row, postFile, postError, saved: url.searchParams.get('saved') === '1' });
       }
       if (request.method === 'POST') {
         const data = await payload(request);
         const version = Number(first(data.version));
         if (!Number.isSafeInteger(version) || version !== row.version) fail(409, 'This draft changed in another tab. Reload before saving.');
-        if (match[2]) {
-          await publish(row, env, db);
-        } else {
+        if (!match[2]) {
           if (row.status !== 'draft') fail(409, 'This draft is frozen or already published. Reload to check its status.');
           const intent = first(data.intent);
           if (!['save', 'publish'].includes(intent)) fail(400, 'Choose Save draft or Publish to blog.');
           if (intent === 'publish' && !publishEnabled(env)) fail(503, 'GitHub publishing is disabled in this environment.');
-          const previous = JSON.parse(row.content);
-          const body = first(data.body);
-          const input = { title: first(data.title), slug: first(data.slug), date: first(data.date), description: first(data.description) || '', body: typeof body === 'string' && body.replaceAll('\r\n', '\n') === previous.body.replaceAll('\r\n', '\n') ? previous.body : body, tags: (first(data.tags) || '').split(/\r?\n/).map(tag => tag.trim()).filter(Boolean), cover: first(data.cover) || '', toc: first(data.toc) === 'true' };
+          const input = draftInput(data, JSON.parse(row.content));
           let draft;
-          try { draft = validateDraft(input); } catch (error) {
+          try {
+            draft = source ? readPost(serializeRevision(input, source.source, source.path.split('/').at(-1)), source.path.split('/').at(-1)) : validateDraft(input);
+          } catch (error) {
             if (error.status !== 400) throw error;
-            return html('Correct draft details', draftPage({ ...row, content: JSON.stringify(input), error: error.message, postError: 'Save valid details to regenerate the post file.' }, base, publishEnabled(env)), 400);
+            return render({ ...row, content: JSON.stringify(input), error: error.message, postError: 'Save valid details to regenerate the post file.' }, 400);
           }
           const saved = await db.prepare("UPDATE drafts SET content = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ? AND status = 'draft' RETURNING *").bind(JSON.stringify(draft), new Date().toISOString(), row.id, version).first();
           if (!saved) fail(409, 'This draft changed in another tab. Reload before saving.');
           row = saved;
-          if (intent === 'publish') await publish(row, env, db);
-          else return redirect(`${base}/admin/drafts/${row.id}?saved=1`);
+          if (intent === 'save') return redirect(`${base}/admin/drafts/${row.id}?saved=1`);
+        }
+        try { await publish(row, env, db, source); } catch (error) {
+          if (!source || error.status !== 409) throw error;
+          return render({ ...await db.prepare('SELECT * FROM drafts WHERE id = ?').bind(row.id).first(), conflict: error.message }, 409);
         }
         return redirect(`${base}/admin/drafts/${row.id}`);
       }

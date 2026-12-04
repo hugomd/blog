@@ -15,8 +15,8 @@ function checkObject(input, keys) {
   }
 }
 
-function checkBody(body) {
-  if (typeof body !== 'string' || !body.trim()) fail('Markdown body must be a nonempty string.');
+function checkBody(body, allowEmpty) {
+  if (typeof body !== 'string' || (!allowEmpty && !body.trim())) fail('Markdown body must be a nonempty string.');
   if (new TextEncoder().encode(body).length > MAX_BODY_BYTES) fail('Markdown body exceeds 256 KiB.');
   return body;
 }
@@ -74,10 +74,10 @@ function checkCover(value) {
   return cover;
 }
 
-function checkDraft(input, allowFuture) {
+function checkDraft(input, allowFuture, allowEmptyBody = false) {
   checkObject(input, DRAFT_KEYS);
   const title = stringField(input.title, 'title', 200, true);
-  const body = checkBody(input.body);
+  const body = checkBody(input.body, allowEmptyBody);
   if (typeof input.slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(input.slug) || input.slug.length > 100) {
     fail('slug must be 1–100 lowercase ASCII letters, digits, or single separating hyphens (no paths).');
   }
@@ -91,7 +91,7 @@ function checkDraft(input, allowFuture) {
   return { title, body, slug: input.slug, date, description, tags, toc: input.toc, cover };
 }
 
-function extractFrontMatter(content) {
+function extractFrontMatter(content, existing = false) {
   const opening = /^(?:\uFEFF)?---[\t ]*\r?\n/.exec(content);
   if (!opening) return { fields: {}, body: content };
   const rest = content.slice(opening[0].length);
@@ -104,11 +104,43 @@ function extractFrontMatter(content) {
   });
   if (document.contents !== null && !isMap(document.contents)) fail('YAML front matter must be a mapping.');
   for (const { key } of document.contents?.items ?? []) {
-    if (!isScalar(key) || typeof key.value !== 'string' || !FRONT_MATTER_KEYS.has(key.value)) {
+    if (!isScalar(key) || typeof key.value !== 'string' || (!existing && !FRONT_MATTER_KEYS.has(key.value))) {
       fail(`Unsupported front matter key: ${isScalar(key) ? String(key.value) : '(complex key)'}`);
     }
   }
-  return { fields: document.toJS({ maxAliasCount: 0 }) ?? {}, body: rest.slice(closing.index + closing[0].length) };
+  return { fields: document.toJS({ maxAliasCount: 0 }) ?? {}, body: rest.slice(closing.index + closing[0].length), document, opening: opening[0], closing: closing[0] };
+}
+
+/** Existing files keep their filename, URL, extra Hugo parameters and draft flag. */
+export function readPost(content, filename) {
+  if (typeof content !== 'string' || new TextEncoder().encode(content).length > MAX_BODY_BYTES) fail('Post file exceeds 256 KiB.');
+  const { fields, body, document } = extractFrontMatter(content, true);
+  if (!document) fail('Existing posts need YAML front matter.');
+  const slug = fields.slug ?? filename.replace(/(?:\.[a-z]{2})?\.md$/, '');
+  return checkDraft({ title: fields.title, body, slug, date: fields.date, description: fields.description ?? '', tags: fields.tags ?? [], toc: fields.toc ?? false, cover: fields.cover ?? '' }, true, true);
+}
+
+/** Change only edited form fields; body-only edits retain the exact header. */
+export function serializeRevision(input, source, filename) {
+  const draft = checkDraft(input, false, true);
+  const original = readPost(source, filename);
+  if (draft.slug !== original.slug) fail('Existing post URLs cannot be changed here.');
+  const { document, opening, closing, body } = extractFrontMatter(source, true);
+  let changed = false;
+  for (const key of ['title', 'date', 'description', 'tags', 'toc', 'cover']) {
+    if (JSON.stringify(draft[key]) === JSON.stringify(original[key])) continue;
+    document.set(key, document.createNode(draft[key]));
+    changed = true;
+  }
+  const newline = opening.endsWith('\r\n') ? '\r\n' : '\n';
+  const separator = draft.body && !closing.endsWith('\n') ? newline : '';
+  if (!changed) return source.slice(0, source.length - body.length) + separator + draft.body;
+  return opening + document.toString({ lineWidth: 0, defaultStringType: 'QUOTE_DOUBLE' }).replaceAll('\n', newline) + closing + separator + draft.body;
+}
+
+export function slugFromTitle(title) {
+  return title.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 100).replace(/-$/, '');
 }
 
 /** Capture Markdown once; future-dated captures remain private until corrected. */
@@ -121,8 +153,7 @@ export function normalizeDraft(input, nowISO, fallbackSlug) {
   const heading = /^#[\t ]+(.+?)\r?$/m.exec(body)?.[1]?.replace(/[\t ]+#+[\t ]*$/, '').trim();
   const resolvedTitle = fields.title !== undefined ? fields.title : (title.trim() || heading || 'Untitled draft');
   if (typeof resolvedTitle !== 'string') fail('title must be a string.');
-  const generatedSlug = resolvedTitle.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 100).replace(/-$/, '');
+  const generatedSlug = slugFromTitle(resolvedTitle);
   return checkDraft({
     title: resolvedTitle,
     body,

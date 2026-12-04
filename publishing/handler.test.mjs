@@ -14,6 +14,8 @@ const CALLBACK = `${CLIENT}/indieauth/redirect`;
 const TEAM = 'writing-test.cloudflareaccess.com';
 const TOKEN = 'b'.repeat(64);
 const BODY = '# Café ☕\n\nA **bold** thought.\n\n{{< sidenote "An aside" 1 >}}Keep $& unchanged.{{< /sidenote >}}\n\n```js\nconst x = 3;\n```\n';
+const ARCHIVE_HEADER = '---\r\n# Original settings\r\ntitle: An existing post\r\ndate: 2020-02-03T04:05:06+11:00\r\naliases: ["old-address"]\r\nsequence: 9\r\nuseRelativeCover: true\r\ndraft: true\r\n---\r\n';
+const ARCHIVE = ARCHIVE_HEADER + BODY.replaceAll('\n', '\r\n');
 const schema = await readFile(new URL('./schema.sql', import.meta.url), 'utf8');
 const { publicKey, privateKey } = await generateKeyPair('RS256');
 const jwk = { ...await exportJWK(publicKey), kid: 'fixture', alg: 'RS256', use: 'sig' };
@@ -24,12 +26,20 @@ const jwt = (claims = {}) => new SignJWT({ email: 'owner@example.com', ...claims
 // Execute the production SQL in SQLite, including RETURNING and conditional writes.
 // This adapter mirrors only D1's documented prepared-statement surface.
 function database(sqlite) {
-  return { prepare(sql) {
+  return { async batch(statements) {
+    sqlite.exec('BEGIN');
+    try {
+      const results = [];
+      for (const statement of statements) results.push(statement.run());
+      sqlite.exec('COMMIT');
+      return results;
+    } catch (error) { sqlite.exec('ROLLBACK'); throw error; }
+  }, prepare(sql) {
     let args = [];
     return { bind(...values) { args = values; return this; },
       async first() { return sqlite.prepare(sql).get(...args) || null; },
       async all() { return { results: sqlite.prepare(sql).all(...args) }; },
-      async run() { return { success: true, meta: sqlite.prepare(sql).run(...args) }; },
+      run() { return { success: true, meta: sqlite.prepare(sql).run(...args) }; },
     };
   } };
 }
@@ -42,6 +52,10 @@ async function fixture(t) {
   const env = { PUBLISHING: database(sqlite), PUBLISHING_ORIGIN: ORIGIN, PUBLISHING_ACCESS_TEAM: TEAM, PUBLISHING_ACCESS_AUD: 'writing-audience', PUBLISHING_OWNER_EMAIL: 'owner@example.com', PUBLISHING_ALLOW_PUBLISH: 'true', PUBLISHING_GITHUB_TOKEN: 'fixture-not-a-real-token', CF_PAGES_BRANCH: 'develop' };
   const access = await jwt();
   const f = { env, sqlite, files: new Map(), commits: 0, failAfterWrite: false };
+  const fileSHA = content => {
+    const bytes = Buffer.from(content, 'base64');
+    return createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex');
+  };
   t.mock.method(globalThis, 'fetch', async (input, init = {}) => {
     const url = new URL(input);
     if (url.origin === `https://${TEAM}` && url.pathname === '/cdn-cgi/access/certs') return Response.json({ keys: [jwk] });
@@ -50,17 +64,20 @@ async function fixture(t) {
     const path = url.pathname.split('/contents/')[1];
     if (init.method === 'PUT') {
       const data = JSON.parse(init.body);
-      assert.equal(data.sha, undefined, 'Existing files cannot be overwritten');
       assert.equal(data.branch, 'develop');
-      if (f.files.has(path)) return Response.json({}, { status: 422 });
+      if (f.beforeWrite) await f.beforeWrite(path, data);
+      const updating = data.sha !== undefined;
+      if (updating && (!f.files.has(path) || data.sha !== fileSHA(f.files.get(path)))) return Response.json({}, { status: 409 });
+      if (!updating && f.files.has(path)) return Response.json({}, { status: 422 });
       f.files.set(path, data.content); f.commits++;
       if (f.failAfterWrite) throw new Error('simulated connection lost after commit');
-      return Response.json({}, { status: 201 });
+      return Response.json({}, { status: updating ? 200 : 201 });
     }
     assert.equal(url.searchParams.get('ref'), 'develop');
     if (f.readGitHub) return f.readGitHub(path);
+    if (path === 'content/post') return Response.json([...f.files.keys()].map(path => ({ type: 'file', name: path.split('/').at(-1) })));
     if (!f.files.has(path)) return Response.json({}, { status: 404 });
-    return Response.json({ type: 'file', encoding: 'base64', content: f.files.get(path) });
+    return Response.json({ type: 'file', encoding: 'base64', content: f.files.get(path), sha: fileSHA(f.files.get(path)), size: Buffer.from(f.files.get(path), 'base64').length });
   });
   f.call = (path = '/', { owner = false, native = false, headers = {}, body, ...options } = {}) => onRequest({ env, request: new Request(`${BASE}${path}`, { ...options, body, headers: { 'CF-Connecting-IP': '192.0.2.1', ...(owner ? { 'Cf-Access-Jwt-Assertion': access } : {}), ...(native ? { Authorization: `Bearer ${TOKEN}` } : {}), ...headers } }) });
   f.form = (path, values, options = {}) => f.call(path, { owner: true, method: 'POST', body: new URLSearchParams(values), headers: { Origin: ORIGIN }, ...options });
@@ -74,6 +91,19 @@ async function fixture(t) {
   f.fields = (id, extra = {}) => {
     const row = f.row(id); const draft = JSON.parse(row.content);
     return { ...draft, tags: draft.tags.join('\n'), toc: draft.toc ? 'true' : '', version: row.version, intent: 'save', ...extra };
+  };
+  f.compose = async (extra = {}) => {
+    const result = await f.call('/admin/new', { owner: true });
+    assert.equal(result.status, 200);
+    const html = await result.text();
+    return { id: html.match(/name="id" value="([a-f0-9]{64})"/)[1], title: 'Café by the river', body: BODY, slug: '', date: '2026-01-02T10:30:00+11:00', intent: 'save', ...extra };
+  };
+  f.openPost = async (filename = 'existing.fr.md', source = ARCHIVE) => {
+    f.files.set(`content/post/${filename}`, Buffer.from(source).toString('base64'));
+    const result = await f.form(`/admin/posts/${filename}`, {});
+    assert.equal(result.status, 303, await result.text());
+    const path = new URL(result.headers.get('Location')).pathname.slice('/publishing'.length);
+    return { path, id: path.split('/').at(-1) };
   };
   return f;
 }
@@ -255,6 +285,97 @@ test('bad formats and oversized or unsupported post requests fail without writes
   assert.equal(f.commits, 0);
 });
 
+test('browser composition stays private, generates a slug, and repeated submissions reopen without overwriting', async t => {
+  const f = await fixture(t);
+  const fields = await f.compose({ tags: 'travel\ncoffee', description: 'From Melbourne', toc: 'true' });
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS n FROM drafts').get().n, 0, 'Opening the editor creates no empty draft');
+  const saved = await f.form('/admin/new', fields);
+  assert.equal(saved.status, 303);
+  assert.equal(saved.headers.get('Location'), `${BASE}/admin/drafts/${fields.id}?saved=1`);
+  const row = f.row(fields.id);
+  assert.equal(row.status, 'draft');
+  assert.deepEqual(JSON.parse(row.content), { title: fields.title, body: BODY, slug: 'cafe-by-the-river', date: fields.date, description: fields.description, tags: ['travel', 'coffee'], toc: true, cover: '' });
+  assert.equal((await f.form(`/admin/drafts/${fields.id}`, f.fields(fields.id, { title: 'Newer words' }))).status, 303);
+  assert.equal((await f.form('/admin/new', { ...fields, intent: 'publish' })).status, 303);
+  assert.equal(JSON.parse(f.row(fields.id).content).title, 'Newer words');
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS n FROM drafts').get().n, 1);
+  assert.equal(f.commits, 0);
+});
+
+test('a new browser post publishes directly once, including concurrent submissions and lost-response recovery', async t => {
+  const f = await fixture(t);
+  const fields = await f.compose({ intent: 'publish', slug: 'a-chosen-slug' });
+  const results = await Promise.all([f.form('/admin/new', fields), f.form('/admin/new', fields)]);
+  assert.ok(results.every(result => result.status === 303));
+  assert.equal(f.row(fields.id).status, 'published');
+  assert.equal(f.commits, 1);
+  const file = Buffer.from(f.files.get('content/post/a-chosen-slug.md'), 'base64').toString('utf8');
+  const [, yaml, body] = file.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+  assert.equal(parse(yaml).title, fields.title);
+  assert.equal(parse(yaml).draft, false);
+  assert.equal(body, BODY);
+  const lost = await f.compose({ intent: 'publish', title: 'Another post' });
+  f.failAfterWrite = true;
+  assert.equal((await f.form('/admin/new', lost)).status, 503);
+  assert.equal(f.row(lost.id).status, 'publishing');
+  assert.equal((await f.form('/admin/new', lost)).headers.get('Location'), `${BASE}/admin/drafts/${lost.id}`);
+  assert.equal((await f.form(`/admin/drafts/${lost.id}/publish`, { version: 1 })).status, 303);
+  assert.equal(f.row(lost.id).status, 'published');
+  assert.equal(f.commits, 2);
+});
+
+test('browser creation requires owner and same origin, keeps invalid text, and cannot bypass disabled publication', async t => {
+  const f = await fixture(t);
+  const fields = await f.compose({ title: 'Index', body: '</textarea><script>private words</script>' });
+  assert.equal((await f.call('/admin/new')).status, 401);
+  assert.equal((await f.call('/admin/new', { native: true })).status, 401);
+  assert.equal((await f.form('/admin/new', fields, { owner: false })).status, 401);
+  assert.equal((await f.form('/admin/new', fields, { headers: { Origin: 'https://elsewhere.example' } })).status, 403);
+  const invalid = await f.form('/admin/new', fields);
+  assert.equal(invalid.status, 400);
+  const html = await invalid.text();
+  assert.ok(html.includes('&lt;/textarea&gt;&lt;script&gt;private words'));
+  assert.ok(html.includes(`name="id" value="${fields.id}"`));
+  assert.ok(html.includes('reserved by Hugo'));
+  assert.equal(html.includes('<script>'), false);
+  for (const override of [{ body: '' }, { date: '2999-01-01T00:00:00Z' }, { slug: '../escape' }]) {
+    assert.equal((await f.form('/admin/new', { ...fields, title: 'Valid title', ...override })).status, 400);
+  }
+  assert.equal(f.row(fields.id), undefined);
+  for (const change of [{ PUBLISHING_ALLOW_PUBLISH: 'false' }, { PUBLISHING_GITHUB_TOKEN: '' }, { CF_PAGES_BRANCH: 'preview' }]) {
+    const original = { ...f.env };
+    Object.assign(f.env, change);
+    const result = await f.form('/admin/new', { ...fields, title: 'Valid title', intent: 'publish' });
+    assert.equal(result.status, 503);
+    assert.ok((await result.text()).includes('&lt;script&gt;private words'));
+    assert.equal(f.row(fields.id), undefined);
+    Object.assign(f.env, original);
+  }
+  f.env.PUBLISHING_ALLOW_PUBLISH = 'false';
+  assert.equal((await f.form('/admin/new', { ...fields, title: 'Valid title' })).status, 303);
+  assert.equal(f.row(fields.id).status, 'draft');
+  assert.equal(f.commits, 0);
+});
+
+test('writing desk filters private, uncertain and sent posts without confusing GitHub with live publication', async t => {
+  const f = await fixture(t);
+  const privatePost = await f.create();
+  const sent = await f.create('---\ntitle: Sent example\n---\nPublished body');
+  assert.equal((await f.form(sent.path, f.fields(sent.id, { intent: 'publish' }))).status, 303);
+  const frozen = await f.create('---\ntitle: Uncertain example\n---\nFrozen body');
+  f.failAfterWrite = true;
+  assert.equal((await f.form(frozen.path, f.fields(frozen.id, { intent: 'publish' }))).status, 503);
+  const all = await (await f.call('/admin/', { owner: true })).text();
+  assert.ok(all.includes(`${BASE}/admin/new`));
+  assert.ok(all.includes('Melbourne time'));
+  for (const [status, included, excluded] of [['draft', privatePost, sent], ['published', sent, frozen], ['publishing', frozen, privatePost]]) {
+    const html = await (await f.call(`/admin/?status=${status}`, { owner: true })).text();
+    assert.ok(html.includes(`href="${BASE}${included.path}"`));
+    assert.equal(html.includes(`href="${BASE}${excluded.path}"`), false);
+    assert.ok(html.includes(`status=${status}" aria-current="page"`));
+  }
+});
+
 test('browser saves metadata, rejects CSRF and stale edits, and leaves GitHub untouched', async t => {
   const f = await fixture(t); const { id, path } = await f.create();
   const edits = f.fields(id, { description: 'A train of thought', tags: 'travel\nwriting', slug: 'train-of-thought' });
@@ -376,4 +497,128 @@ test('previews and unconfigured environments cannot publish even with a browser 
   f.env.CF_PAGES_BRANCH = 'develop'; delete f.env.PUBLISHING_GITHUB_TOKEN;
   assert.equal((await f.form(`${path}/publish`, { version: 1 })).status, 503);
   assert.equal(f.commits, 0); assert.equal(f.row(id).status, 'draft');
+});
+
+test('existing posts are owner-only, searchable by filename, and open private resumable revisions', async t => {
+  const f = await fixture(t);
+  f.files.set('content/post/existing.fr.md', Buffer.from(ARCHIVE).toString('base64'));
+  f.files.set('content/post/another.md', Buffer.from(ARCHIVE).toString('base64'));
+  f.files.set('content/post/picture.jpg', 'AA==');
+  assert.equal((await f.call('/admin/posts')).status, 401);
+  assert.equal((await f.call('/admin/posts', { native: true })).status, 401);
+  assert.equal((await f.form('/admin/posts/existing.fr.md', {}, { headers: { Origin: 'https://evil.example' } })).status, 403);
+  const list = await f.call('/admin/posts?q=EXISTING', { owner: true });
+  const html = await list.text();
+  assert.equal(list.status, 200);
+  assert.match(html, /existing\.fr\.md/);
+  assert.doesNotMatch(html, /another\.md|picture\.jpg/);
+  assert.match(list.headers.get('Cache-Control'), /no-store/);
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS n FROM drafts').get().n, 0);
+  const opens = await Promise.all([f.form('/admin/posts/existing.fr.md', {}), f.form('/admin/posts/existing.fr.md', {})]);
+  assert.equal(opens[0].status, 303);
+  assert.equal(opens[1].headers.get('Location'), opens[0].headers.get('Location'));
+  const path = new URL(opens[0].headers.get('Location')).pathname.slice('/publishing'.length);
+  const id = path.split('/').at(-1);
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS n FROM drafts').get().n, 1);
+  const editor = await (await f.call(path, { owner: true })).text();
+  assert.match(editor, /Private revision/);
+  assert.match(editor, /name="slug" readonly/);
+  assert.match(editor, /Publish update/);
+  const fields = f.fields(id, { body: 'Private revised text' });
+  assert.equal((await f.form(path, fields)).status, 303);
+  assert.equal((await f.form(path, { ...fields, body: 'Stale overwrite' })).status, 409);
+  assert.equal((await f.form('/admin/posts/existing.fr.md', {})).headers.get('Location'), `${BASE}${path}`);
+  assert.equal(Buffer.from(f.files.get('content/post/existing.fr.md'), 'base64').toString(), ARCHIVE);
+  assert.equal(f.commits, 0);
+  assert.equal((await f.form(path, f.fields(id, { slug: 'renamed' }))).status, 400);
+  assert.equal(JSON.parse(f.row(id).content).body, 'Private revised text');
+  for (const filename of ['index.md', '_index.md', 'existing%2fsecret.md', 'existing%252fsecret.md', 'image.jpg', 'foo..md']) {
+    assert.equal((await f.form(`/admin/posts/${filename}`, {})).status, 400);
+  }
+});
+
+test('publish update keeps the original translated filename and front matter, and can be edited again', async t => {
+  const f = await fixture(t);
+  const { path, id } = await f.openPost();
+  assert.equal((await f.form(path, f.fields(id, { intent: 'publish', body: 'Updated body\r\n' }))).status, 303);
+  assert.equal(f.files.size, 1);
+  assert.equal(Buffer.from(f.files.get('content/post/existing.fr.md'), 'base64').toString(), ARCHIVE_HEADER + 'Updated body\r\n');
+  assert.equal(f.commits, 1);
+  assert.equal(f.row(id).status, 'published');
+  assert.match(f.row(id).github_url, /existing\.fr\.md$/);
+  assert.equal((await f.form(`${path}/publish`, { version: f.row(id).version })).status, 303);
+  assert.equal(f.commits, 1);
+  const again = await f.form('/admin/posts/existing.fr.md', {});
+  assert.equal(again.status, 303);
+  assert.notEqual(again.headers.get('Location'), `${BASE}${path}`);
+  assert.equal(f.row(again.headers.get('Location').split('/').at(-1)).status, 'draft');
+});
+
+test('updates reject external changes, deletion and a racing GitHub write while retaining edits', async t => {
+  for (const scenario of ['changed', 'deleted', 'racing']) await t.test(scenario, async t => {
+    const f = await fixture(t);
+    const { path, id } = await f.openPost();
+    const external = Buffer.from(ARCHIVE + 'Newer work elsewhere.').toString('base64');
+    if (scenario === 'changed') f.files.set('content/post/existing.fr.md', external);
+    if (scenario === 'deleted') f.files.delete('content/post/existing.fr.md');
+    if (scenario === 'racing') f.beforeWrite = path => f.files.set(path, external);
+    const result = await f.form(path, f.fields(id, { body: 'My private revision', intent: 'publish' }));
+    assert.equal(result.status, 409);
+    const html = await result.text();
+    assert.match(html, /changed or was deleted on GitHub/);
+    assert.match(html, /My private revision/);
+    assert.match(html, /Compare with the GitHub file/);
+    assert.equal(f.row(id).status, 'draft');
+    assert.equal(JSON.parse(f.row(id).content).body, 'My private revision');
+    assert.equal(f.files.get('content/post/existing.fr.md'), scenario === 'deleted' ? undefined : external);
+    assert.equal(f.commits, 0);
+    if (scenario === 'changed') {
+      const fresh = await f.form('/admin/posts/existing.fr.md', { from: id });
+      assert.equal(fresh.status, 303);
+      const freshID = fresh.headers.get('Location').split('/').at(-1);
+      assert.notEqual(freshID, id);
+      assert.match(JSON.parse(f.row(freshID).content).body, /Newer work elsewhere/);
+      assert.equal(JSON.parse(f.row(id).content).body, 'My private revision');
+      assert.equal((await f.form('/admin/posts/existing.fr.md', { from: id })).headers.get('Location'), fresh.headers.get('Location'));
+      const freshPath = `/admin/drafts/${freshID}`;
+      assert.equal((await f.form(freshPath, f.fields(freshID, { body: 'Manually merged revision', intent: 'publish' }))).status, 303);
+      assert.equal(f.commits, 1);
+      assert.equal(Buffer.from(f.files.get('content/post/existing.fr.md'), 'base64').toString(), ARCHIVE_HEADER + 'Manually merged revision');
+    }
+  });
+});
+
+test('an unknown update result stays frozen and concurrent retries reconcile one commit', async t => {
+  const f = await fixture(t);
+  const { path, id } = await f.openPost();
+  f.failAfterWrite = true;
+  const result = await f.form(path, f.fields(id, { body: 'Update sent once.', intent: 'publish' }));
+  assert.equal(result.status, 503);
+  assert.equal(f.row(id).status, 'publishing');
+  assert.equal((await f.form('/admin/posts/existing.fr.md', { from: id })).headers.get('Location'), `${BASE}${path}`);
+  assert.equal((await f.form(path, f.fields(id, { body: 'Must remain frozen' }))).status, 409);
+  f.failAfterWrite = false;
+  const retries = await Promise.all([f.form(`${path}/publish`, { version: f.row(id).version }), f.form(`${path}/publish`, { version: f.row(id).version })]);
+  assert.ok(retries.some(response => response.status === 303));
+  assert.ok(retries.every(response => [303, 409].includes(response.status)));
+  assert.equal(f.row(id).status, 'published');
+  assert.equal(f.commits, 1);
+  assert.equal(Buffer.from(f.files.get('content/post/existing.fr.md'), 'base64').toString(), ARCHIVE_HEADER + 'Update sent once.');
+});
+
+test('existing-post updates cannot bypass disabled publication or change repository and branch', async t => {
+  const f = await fixture(t);
+  const { path, id } = await f.openPost();
+  f.env.PUBLISHING_ALLOW_PUBLISH = 'false';
+  assert.equal((await f.form(path, f.fields(id, { body: 'Saved with publishing disabled' }))).status, 303);
+  assert.equal((await f.form(path, f.fields(id, { intent: 'publish' }))).status, 503);
+  f.env.PUBLISHING_ALLOW_PUBLISH = 'true';
+  f.env.PUBLISHING_GITHUB_REPOSITORY = 'other/repo';
+  assert.equal((await f.form(path, f.fields(id, { intent: 'publish' }))).status, 409);
+  delete f.env.PUBLISHING_GITHUB_REPOSITORY;
+  f.env.PUBLISHING_GITHUB_BRANCH = 'other-branch';
+  f.env.CF_PAGES_BRANCH = 'other-branch';
+  assert.equal((await f.form(path, f.fields(id, { intent: 'publish' }))).status, 409);
+  assert.equal(f.row(id).status, 'draft');
+  assert.equal(f.commits, 0);
 });

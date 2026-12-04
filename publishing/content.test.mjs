@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parse } from 'yaml';
-import { normalizeDraft, serializePost, validateDraft } from './content.mjs';
+import { normalizeDraft, serializePost, validateDraft, readPost, serializeRevision } from './content.mjs';
 
 const NOW = '2024-06-20T12:00:00Z';
 const FALLBACK = 'a1b2c3d4';
@@ -59,6 +59,39 @@ test('YAML serialization safely round-trips adversarial scalar strings', () => {
     assert.equal(metadata.draft, false);
     assert.equal(body, draft.body);
   }
+});
+
+test('existing-post revisions preserve unknown front matter, visibility, URLs and literal body', () => {
+  const header = '\uFEFF---\r\n# Keep this comment\r\ntitle: "An old post"\r\ndate: 2020-01-02T03:04:05+11:00\r\naliases: ["old-url"]\r\nsequence: 7\r\nuseRelativeCover: true\r\nimages: ["one.jpg", "two.jpg"]\r\ncustom:\r\n  enabled: true\r\ndraft: true\r\n---\r\n';
+  const body = '\r\nCafé 尾 👩‍💻  \r\n{{% example %}}\r\n<div>HTML</div>\r\n';
+  const source = header + body;
+  const draft = readPost(source, 'old-post.fr.md');
+  assert.equal(draft.slug, 'old-post');
+  assert.equal(serializeRevision(draft, source, 'old-post.fr.md'), source);
+  assert.equal(serializeRevision({ ...draft, body: `${body}An edit.\r\n` }, source, 'old-post.fr.md'), `${source}An edit.\r\n`);
+  const updated = serializeRevision({ ...draft, title: 'yes', tags: ['new'], description: 'New summary' }, source, 'old-post.fr.md');
+  assert.match(updated, /# Keep this comment/);
+  assert.equal(updated.endsWith(body), true);
+  assert.equal(updated.replaceAll('\r\n', '').includes('\n'), false);
+  const metadata = parse(updated.split('---')[1]);
+  assert.equal(metadata.title, 'yes');
+  assert.equal(parse(updated.split('---')[1], { version: '1.1' }).title, 'yes');
+  assert.deepEqual(metadata.tags, ['new']);
+  assert.equal(metadata.description, 'New summary');
+  assert.equal(metadata.draft, true);
+  assert.equal('slug' in metadata, false);
+  assert.deepEqual(metadata.aliases, ['old-url']);
+  assert.equal(metadata.sequence, 7);
+  assert.equal(metadata.useRelativeCover, true);
+  assert.deepEqual(metadata.images, ['one.jpg', 'two.jpg']);
+  assert.deepEqual(metadata.custom, { enabled: true });
+  badRequest(() => serializeRevision({ ...draft, slug: 'renamed' }, source, 'old-post.fr.md'), /URLs/);
+  badRequest(() => readPost('No front matter', 'old-post.md'), /YAML/);
+  badRequest(() => readPost('---\ntitle: &name Title\ndescription: *name\n---\nBody', 'old-post.md'), /aliases/);
+  const stub = '---\ntitle: Empty draft\ndate: 2020-01-01T00:00:00Z\ndraft: true\n---\n';
+  assert.equal(serializeRevision(readPost(stub, 'empty.md'), stub, 'empty.md'), stub);
+  const eof = stub.trimEnd();
+  assert.equal(serializeRevision({ ...readPost(eof, 'empty.md'), body: 'New body' }, eof, 'empty.md'), stub + 'New body');
 });
 
 test('reject malformed, duplicate, unsupported, tagged and aliased YAML with 400', () => {
