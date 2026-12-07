@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "blog-emdash-beta-photo-processor",
+  "account_id": "70ad80d093fce03f33c77a4b3505107b",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "vars": {
+    "STORAGE_ORIGIN": "https://70ad80d093fce03f33c77a4b3505107b.r2.cloudflarestorage.com",
+    "STORAGE_BUCKET": "blog-emdash-beta-processor"
+  },
+  "containers": [{
+    "class_name": "PhotoProcessorContainer",
+    "scheduling_policy": "durable_object",
+    "images": { "base": { "dockerfile": "Dockerfile", "build_context": "." } }
+  }],
+  "durable_objects": { "bindings": [{ "name": "PROCESSOR", "class_name": "PhotoProcessorContainer" }] },
+  "exports": { "PhotoProcessorContainer": { "type": "durable-object", "storage": "sqlite" } }
+}

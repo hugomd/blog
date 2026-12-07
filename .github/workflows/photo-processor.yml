@@ -1,0 +1,30 @@
+name: Beta photo processor
+
+on:
+  pull_request:
+    paths: ["emdash-spike/photo-studio-backend/processor/**", ".github/workflows/photo-processor.yml"]
+  push:
+    branches: [develop]
+    paths: ["emdash-spike/photo-studio-backend/processor/**", ".github/workflows/photo-processor.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: emdash-spike/photo-studio-backend/processor
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: emdash-spike/photo-studio-backend/processor/package-lock.json
+      - run: sudo apt-get update && sudo apt-get install -y ffmpeg
+      - run: npm ci
+      - run: npm test
+      - run: docker build -t photo-studio-processor-proof .
+      - run: PROCESSOR_DOCKER_IMAGE=photo-studio-processor-proof npm test
