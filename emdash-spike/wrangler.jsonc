@@ -17,5 +17,6 @@
     { "binding": "DB", "database_name": "emdash-local-spike", "database_id": "00000000-0000-0000-0000-000000000001", "remote": false },
     { "binding": "REACTIONS", "database_name": "emdash-local-likes", "database_id": "00000000-0000-0000-0000-000000000003", "remote": false }
   ],
+  "ratelimits": [{ "name": "POCKET_ID_LOGIN_LIMITER", "namespace_id": "2026120901", "simple": { "limit": 10, "period": 60 } }],
   "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "emdash-local-media", "remote": false }]
 }

@@ -1,13 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { registerHooks } from 'node:module';
-import { mkdtemp, mkdir } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { Kysely } from 'kysely';
 import { createDialect } from 'emdash/db/sqlite';
 import { runMigrations } from 'emdash/db';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { calculatePKCECodeChallenge } from 'oauth4webapi';
+import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
+import { AstroCookies } from '../node_modules/astro/dist/core/cookies/cookies.js';
 import { handlePocketID, pocketID } from '../src/auth/pocket-id.mjs';
 
 test('Pocket ID signs in only the pinned owner through a browser-bound, single-use OIDC flow', async t => {
@@ -20,8 +22,14 @@ test('Pocket ID signs in only the pinned owner through a browser-bound, single-u
   await db.insertInto('users').values({ id: 'existing-owner', email: 'cloudflare@hu.md', role: 50, disabled: 0, email_verified: 1 }).execute();
   const issuer = 'https://auth.ii.md', origin = 'https://beta.hugo.md', path = '/_emdash/api/auth/pocket-id';
   const config = { siteUrl: origin, authProviders: [pocketID()] };
+  const wrangler = JSON.parse(await readFile(new URL('../wrangler.beta.jsonc', import.meta.url), 'utf8'));
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true,
+    script: 'export default {fetch(){return new Response(null,{status:404})}}', compatibilityDate: wrangler.compatibility_date,
+    ratelimits: Object.fromEntries((wrangler.ratelimits ?? []).map(({ name, ...binding }) => [name, binding])) }));
+  t.after(() => mf.dispose());
+  const { POCKET_ID_LOGIN_LIMITER } = await mf.getBindings();
   const env = { POCKET_ID_CLIENT_ID: 'test-client', POCKET_ID_CLIENT_SECRET: 'synthetic-client-secret',
-    POCKET_ID_OWNER_SUBJECT: 'pocket-owner', PHOTO_STUDIO_OWNER_EMAIL: 'cloudflare@hu.md' };
+    POCKET_ID_OWNER_SUBJECT: 'pocket-owner', PHOTO_STUDIO_OWNER_EMAIL: 'cloudflare@hu.md', POCKET_ID_LOGIN_LIMITER };
   const { privateKey, publicKey } = await generateKeyPair('RS256');
   const wrongKey = (await generateKeyPair('RS256')).privateKey;
   const key = { ...await exportJWK(publicKey), kid: 'test', alg: 'RS256', use: 'sig' };
@@ -71,7 +79,8 @@ test('Pocket ID signs in only the pinned owner through a browser-bound, single-u
   t.after(() => hooks.deregister());
   const { onRequest: authenticate } = await import('emdash/internal/middleware/auth');
   const { POST: logout } = await import('emdash/internal/routes/api/auth/logout');
-  function browser() {
+  let browserNumber = 0;
+  function browser(clientAddress = `192.0.2.${++browserNumber}`) {
     const jar = new Map(), values = new Map();
     let sessionId = crypto.randomUUID();
     const session = { get: async key => values.get(key), set: (key, value) => values.set(key, value),
@@ -80,7 +89,7 @@ test('Pocket ID signs in only the pinned owner through a browser-bound, single-u
       set: (name, value, options) => {
         assert.ok(options.secure && options.httpOnly && options.sameSite === 'lax'); jar.set(name, value);
       }, delete: name => jar.delete(name) };
-    const context = (url, options) => ({ request: new Request(url, options), url: new URL(url),
+    const context = (url, options) => ({ request: new Request(url, options), url: new URL(url), clientAddress,
       locals: { emdash: { db, config } }, session, cookies, redirect: location => new Response(null, { status: 302, headers: { Location: location } }) });
     const call = (url, options) => {
       const ctx = context(url, options);
@@ -160,5 +169,50 @@ test('Pocket ID signs in only the pinned owner through a browser-bound, single-u
       assert.equal(b.values.has('user'), false);
     }
     await db.updateTable('users').set({ disabled: 0, role: 50 }).execute();
+  });
+
+  await t.test('login starts share an IP budget without blocking callbacks or other clients', async () => {
+    const b = browser('198.51.100.1');
+    // Keep this valid callback while the other starts use separate browser cookies.
+    const callback = await b.start();
+    for (let i = 1; i < 10; i++) await browser('198.51.100.1').start();
+    const pending = await db.selectFrom('auth_challenges').selectAll().execute();
+    const requests = issuerRequests;
+    // Neither a new browser nor caller-controlled forwarding headers reset the budget.
+    const blocked = await browser('198.51.100.1').call(`${origin}${path}`, {
+      headers: { 'X-Forwarded-For': '198.51.100.2', 'CF-Connecting-IP': '198.51.100.2' },
+    });
+    assert.equal(blocked.status, 429);
+    assert.equal(blocked.headers.get('Retry-After'), '60');
+    assert.equal(blocked.headers.get('Cache-Control'), 'no-store');
+    assert.equal(issuerRequests, requests, 'throttled starts never contact the issuer');
+    assert.deepEqual(await db.selectFrom('auth_challenges').selectAll().execute(), pending);
+    assert.equal((await b.call(callback)).status, 302, 'an admitted login can finish after the start budget is exhausted');
+    await browser('198.51.100.2').start();
+  });
+
+  await t.test('unavailable throttling or client address cannot start an unthrottled login', async () => {
+    const requests = issuerRequests;
+    const pending = await db.selectFrom('auth_challenges').selectAll().execute();
+    for (const limiter of [undefined, { limit: async () => { throw new Error('synthetic outage'); } }]) {
+      const ctx = browser().context(`${origin}${path}`);
+      assert.equal((await handlePocketID(ctx, { ...env, POCKET_ID_LOGIN_LIMITER: limiter })).status, 503);
+    }
+    assert.equal((await browser('').call(`${origin}${path}`)).status, 503);
+    assert.equal(issuerRequests, requests);
+    assert.deepEqual(await db.selectFrom('auth_challenges').selectAll().execute(), pending);
+  });
+
+  await t.test('callback expires the host-prefixed browser cookie with a valid Secure header', async () => {
+    const b = browser(), callback = await b.start();
+    const ctx = b.context(callback, { headers: { Cookie: [...b.jar].map(([name, value]) => `${name}=${value}`).join('; ') } });
+    ctx.cookies = new AstroCookies(ctx.request);
+    assert.equal((await authenticate(ctx, () => handlePocketID(ctx, env))).status, 302);
+    const deletion = [...ctx.cookies.headers()].find(header => header.startsWith('__Host-emdash-pocket-id='));
+    assert.ok(deletion);
+    assert.match(deletion, /; Secure(?:;|$)/);
+    assert.match(deletion, /; Path=\/(?:;|$)/);
+    assert.match(deletion, /; Expires=Thu, 01 Jan 1970 00:00:00 GMT/);
+    assert.doesNotMatch(deletion, /; Domain=/);
   });
 });

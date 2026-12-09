@@ -37,6 +37,20 @@ export async function handlePocketID(context, env) {
   const client = { client_id: clientId, id_token_signed_response_alg: 'RS256' };
   const options = { signal: () => AbortSignal.timeout(10_000) };
   try {
+    if (url.pathname === path) {
+      let allowed;
+      try {
+        // Use the adapter's client address, not caller-supplied forwarding headers.
+        // Admit starts before discovery or D1 work; callbacks retain their one-use challenge.
+        const address = context.clientAddress;
+        if (!address || !env.POCKET_ID_LOGIN_LIMITER) throw new Error('Throttling unavailable');
+        const result = await env.POCKET_ID_LOGIN_LIMITER.limit({ key: `${new URL(callback).origin}:${address}` });
+        allowed = result.success;
+      } catch {
+        return new Response('Pocket ID sign-in is temporarily unavailable.', { status: 503, headers: { ...headers, 'Retry-After': '60' } });
+      }
+      if (!allowed) return new Response('Too many sign-in attempts. Try again in a minute.', { status: 429, headers: { ...headers, 'Retry-After': '60' } });
+    }
     let flow;
     if (url.pathname === `${path}/callback`) {
       const state = url.searchParams.get('state'), binding = cookies.get(cookie)?.value;
@@ -47,7 +61,7 @@ export async function handlePocketID(context, env) {
         .where('type', '=', 'pocket-id').where('challenge', '=', `${state}:${await digest(binding)}`)
         .where('expires_at', '>', new Date().toISOString()).returning('data').executeTakeFirst();
       if (!pending) throw new Error('Invalid browser state');
-      cookies.delete(cookie, { path: '/' });
+      cookies.delete(cookie, { path: '/', secure: true });
       flow = JSON.parse(pending.data);
       if (flow.callback !== callback) throw new Error('Callback changed');
     }
