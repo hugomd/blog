@@ -1,0 +1,18 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "blog-emdash-beta-renderer",
+  "account_id": "70ad80d093fce03f33c77a4b3505107b",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-07",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "r2_buckets": [{ "binding": "RENDERS", "bucket_name": "blog-emdash-beta-renders" }],
+  "containers": [{
+    "class_name": "HugoContainer",
+    "scheduling_policy": "durable_object",
+    "images": { "base": { "dockerfile": "../../.amp/in/orb-backup/hugo-container/Dockerfile", "build_context": "../../.amp/in/orb-backup/hugo-container" } }
+  }],
+  "durable_objects": { "bindings": [{ "name": "HUGO", "class_name": "HugoContainer" }] },
+  "exports": { "HugoContainer": { "type": "durable-object", "storage": "sqlite" } }
+}

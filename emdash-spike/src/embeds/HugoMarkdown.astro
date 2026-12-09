@@ -1,0 +1,8 @@
+---
+import { renderMarkdown } from './markdown.mjs';
+import { rendererFetch } from './renderer';
+const { node } = Astro.props;
+const html = await renderMarkdown(node.source ?? '', { ...Astro.locals.hugo,
+  untrusted: node._type === 'writerMarkdown' || Astro.locals.hugo?.untrusted }, rendererFetch);
+---
+<div class="legacy-markdown" set:html={html} />

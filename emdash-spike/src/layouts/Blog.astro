@@ -1,0 +1,70 @@
+---
+import { getMenu } from 'emdash';
+import shell from '../../generated/blog-shell.json';
+import MenuItems from '../components/MenuItems.astro';
+import BlogWidgets from '../components/BlogWidgets.astro';
+const { title, locale = 'en', seo, socialImages = [] } = Astro.props;
+const language = shell.languages[locale] ?? shell.languages.en;
+const [primary, footer] = await Promise.all(['primary', 'footer'].map(name => getMenu(name, { locale, trailingSlash: 'always' })));
+const fallback = [...language.menu.main].sort((a, b) => a.name.localeCompare(b.name))
+  .map(item => ({ label: item.name, url: item.url, children: [] }));
+const menu = (primary?.items ?? fallback).slice(0, language.params.showMenuItems);
+Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+---
+<!doctype html>
+<html lang={locale}>
+  <head>
+    <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{seo?.title ? `${seo.title} :: ${language.title}` : title ? `${title} :: ${language.title}` : language.title}</title>
+    <link rel="alternate" type="application/rss+xml" title={language.title} href={`${locale === 'en' ? '' : `/${locale}`}/index.xml`} />
+    {seo && <>
+      {seo.description && <meta name="description" content={seo.description} />}
+      <meta property="og:title" content={seo.ogTitle} />
+      {seo.ogDescription && <meta property="og:description" content={seo.ogDescription} />}
+      {seo.canonical && <><link rel="canonical" href={seo.canonical} /><meta property="og:url" content={seo.canonical} /></>}
+      {[seo.ogImage, ...socialImages].filter(Boolean).map(image => <meta property="og:image" content={image} />)}
+      {seo.robots && <meta name="robots" content={seo.robots} />}
+    </>}
+    <link rel="stylesheet" href="/spike/blog.css" /><link rel="stylesheet" href="/spike/sidenote.css" />
+    <link rel="stylesheet" href="/spike/syntax.css" />
+    <link rel="stylesheet" href="/css/extra.css" />
+  </head>
+  <body>
+    <div class="container">
+    <header class="header">
+      <div class="left"><h3><a href="/">{language.title}</a></h3></div>
+      <div class="right"><nav class="menu" aria-label="Primary"><ul><MenuItems items={menu} /></ul></nav></div>
+    </header>
+    <main class="content"><slot /><BlogWidgets name="footer" locale={locale} /></main>
+    <footer class="footer"><nav class="menu" aria-label="Footer"><ul id="footer-list">
+      {footer ? <><Fragment set:html={shell.footerSpecial} /><MenuItems items={footer.items} /><Fragment set:html={shell.footerScript} /></> : <Fragment set:html={shell.footer} />}
+    </ul></nav></footer>
+    </div>
+  </body>
+</html>
+<style is:global>
+  .sidenote__button:focus-visible { outline: 2px solid var(--link-color); outline-offset: 3px; }
+  .embed-fallback { display: block; border: 1px solid #aaa6; padding: 12px; }
+  .social-quote { margin: 24px 0; padding: 16px 24px; border-left: 3px solid var(--link-color); }
+  .social-quote footer { font: 14px system-ui; }
+  @media (max-width: 1199px) {
+    .sidenote__checkbox:checked ~ .sidenote__content { box-sizing: border-box; width: 100%; }
+  }
+</style>
+<script>
+  const narrow = matchMedia('(max-width: 1199px)');
+  document.querySelectorAll<HTMLLabelElement>('.sidenote__button').forEach(label => {
+    const checkbox = document.getElementById(label.htmlFor) as HTMLInputElement;
+    label.setAttribute('role', 'button');
+    const update = () => label.setAttribute('aria-expanded', String(!narrow.matches || checkbox.checked));
+    label.addEventListener('keydown', event => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        label.click();
+      }
+    });
+    checkbox.addEventListener('change', update);
+    narrow.addEventListener('change', update);
+    update();
+  });
+</script>

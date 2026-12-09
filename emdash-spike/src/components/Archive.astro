@@ -1,0 +1,38 @@
+---
+import { getSiteSettings } from 'emdash';
+import { getDb } from 'emdash/runtime';
+import Blog from '../layouts/Blog.astro';
+import { postImports } from '../imports.mjs';
+import { publication } from '../publication.mjs';
+const { locale = 'en', tag, page: { entries, title } } = Astro.props;
+const imports = await postImports(await getDb(), entries);
+const settings = await getSiteSettings();
+const years = new Map();
+for (const post of entries) {
+  const original = imports.get(post.data.id)?.original_published_at;
+  const date = publication(post.data, locale, settings.timezone, original);
+  const day = original && Date.parse(original) === Date.parse(date.iso) ? original.slice(0, 10)
+    : new Intl.DateTimeFormat('en-CA', { timeZone: settings.timezone || 'Australia/Melbourne', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(date.iso));
+  const year = day.slice(0, 4);
+  const month = new Date(`${day}T12:00:00Z`).toLocaleDateString(locale, { month: 'long', timeZone: 'UTC' });
+  if (!years.has(year)) years.set(year, new Map());
+  if (!years.get(year).has(month)) years.get(year).set(month, []);
+  years.get(year).get(month).push({ ...post, date });
+}
+---
+<Blog title={title || 'Not found'} locale={locale}>
+  <div class="archive">
+    <h1>{title || 'Not found'}</h1>
+    {!entries.length && <p>{tag ? 'No published posts use this tag.' : 'No posts have been published yet.'}</p>}
+    {[...years].map(([year, months]) => <div class="archive__group-year">
+      <h2 class="archive__group-year-header">{year}</h2>
+      {[...months].map(([month, posts]) => <div class="archive__group-month">
+        <h3 class="archive__group-month-header">{month}</h3>
+        <div class="archive__group-posts">{posts.map(post => <div class="archive__post">
+          <h3 class="archive__post-title"><a href={`${locale === 'en' ? '' : `/${locale}`}/post/${post.data.slug}/`}>{post.data.title}</a></h3>
+          <div class="archive__post-meta"><time class="archive__post-date" datetime={post.date.iso}>{post.date.label}</time></div>
+        </div>)}</div>
+      </div>)}
+    </div>)}
+  </div>
+</Blog>

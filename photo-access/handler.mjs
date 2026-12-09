@@ -207,7 +207,7 @@ function catalog(album, release) {
     published: true, access: album.access, photoIds: [...album.photoIds], coverId: album.coverId }] };
 }
 
-async function video(request, bucket, photoID) {
+export async function video(request, bucket, photoID) {
   const key = `photos/${photoID}/video.mp4`;
   const metadata = await bucket.head(key);
   if (!metadata || !Number.isSafeInteger(metadata.size) || metadata.size <= 0) fail(503);

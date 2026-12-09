@@ -149,6 +149,25 @@ test('unpublished, removed, invalid and protected media cannot acquire public pr
   }
 });
 
+test('configured media bases support local delivery without accepting other paths or origins', async () => {
+  const f = fixture();
+  f.env.PUBLIC_PHOTO_MEDIA_URL = 'http://localhost:4321/photos/media';
+  const src = `${f.env.PUBLIC_PHOTO_MEDIA_URL}/photos/${A}/2560.jpg`;
+  f.catalog.photos = [{ id: A, src }];
+  for (const path of ['/photos/', `/photos/${A}/`]) {
+    const response = await f.call(path);
+    assert.equal(response.status, 200);
+    assert.ok((await response.text()).includes(`property="og:image" content="${src}"`));
+  }
+  for (const invalid of [src.replace('4321', '4322'), src.replace(`/photos/${A}/`, `/originals/${A}/`), `${src}?key=secret`]) {
+    f.catalog.photos[0].src = invalid;
+    assert.equal((await f.call()).status, 503);
+  }
+  f.catalog.photos[0].src = src;
+  delete f.env.PUBLIC_PHOTO_MEDIA_URL;
+  assert.equal((await f.call()).status, 503, 'HTTP remains forbidden without explicit configuration');
+});
+
 test('legacy links redirect; public previews require bindings while other collections remain static', async () => {
   const f = fixture();
   for (const [path, expected] of [

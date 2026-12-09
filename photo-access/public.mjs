@@ -2,11 +2,15 @@ const ID = /^[0-9a-f]{32}$/;
 const escape = value => String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const headers = { 'Cache-Control': 'no-store', 'CDN-Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 
-function previewImage(photo) {
+function previewImage(photo, mediaURL) {
   // Videos share their published JPEG poster, never an MP4 or an original.
   const image = new URL(photo.kind === 'video' ? photo.thumbnail : photo.src);
-  if (image.protocol !== 'https:' || image.username || image.password || image.search || image.hash
-      || image.pathname !== `/photos/${photo.id}/${photo.kind === 'video' ? '640' : '2560'}.jpg`) throw Error('Invalid public derivative');
+  const path = `/photos/${photo.id}/${photo.kind === 'video' ? '640' : '2560'}.jpg`;
+  // An explicitly configured media base supports a same-origin delivery prefix.
+  // Without it, preserve the existing HTTPS, root-relative derivative contract.
+  const expected = mediaURL ? new URL(`${mediaURL.replace(/\/$/, '')}${path}`) : null;
+  if (image.username || image.password || image.search || image.hash
+      || (expected ? image.href !== expected.href : image.protocol !== 'https:' || image.pathname !== path)) throw Error('Invalid public derivative');
   return image.href;
 }
 
@@ -47,7 +51,7 @@ export async function onRequest(context) {
     if (catalog.version !== 1 || !Array.isArray(catalog.photos) || !Array.isArray(catalog.albums)) return failure(request, 503);
     const photos = catalog.photos.filter(isPublished);
     if (collection) {
-      const previews = photos.slice(0, 4).map(photo => ({ image: previewImage(photo), alt: photo.alt || '' }));
+      const previews = photos.slice(0, 4).map(photo => ({ image: previewImage(photo, env.PUBLIC_PHOTO_MEDIA_URL), alt: photo.alt || '' }));
       const shell = await env.ASSETS.fetch(new Request(new URL('/photos/', url)));
       if (shell.status !== 200 || !shell.headers.get('Content-Type')?.includes('text/html')) return failure(request, 503);
       let html = await shell.text();
@@ -59,7 +63,7 @@ export async function onRequest(context) {
     }
     const photo = photos.find(photo => photo.id === id);
     if (!photo) return failure(request, 404);
-    const image = previewImage(photo);
+    const image = previewImage(photo, env.PUBLIC_PHOTO_MEDIA_URL);
     const shell = await env.ASSETS.fetch(new Request(new URL('/photos/', url)));
     if (shell.status !== 200 || !shell.headers.get('Content-Type')?.includes('text/html')) return failure(request, 503);
     let dateTitle = '';

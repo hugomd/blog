@@ -23,6 +23,14 @@
   line-height: 1.3rem;
 }
 
+.sidenote__paragraph {
+  display: block;
+}
+
+.sidenote__paragraph + .sidenote__paragraph {
+  margin-top: 0.8rem;
+}
+
 .sidenoteref a {
   text-decoration: none;
 }

@@ -1,0 +1,11 @@
+---
+import { PortableText } from 'emdash/ui';
+import PostCover from './PostCover.astro';
+import { projectMetadata } from '../embeds/metadata.mjs';
+const { entry } = Astro.props;
+// Drop the array's non-enumerable edit metadata: RSS contains article HTML,
+// never the visual editor, even when an owner previews a draft feed.
+const content = [...(entry.data.content || [])];
+---
+<PostCover {...projectMetadata(entry.data)} title={entry.data.title} context={Astro.locals.hugo} />
+<PortableText value={content} />

@@ -1,0 +1,8 @@
+---
+import { getEmDashEntry } from 'emdash';
+import Post from '../../../components/Post.astro';
+const { entry, error } = await getEmDashEntry('posts', Astro.params.slug, { locale: 'fr' });
+if (error) throw error;
+if (!entry) Astro.response.status = 404;
+---
+<Post entry={entry} locale="fr" />

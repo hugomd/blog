@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "blog-emdash-local-spike",
+  "main": "src/worker.ts",
+  // Latest date supported by the pinned Wrangler 4.165.0 runtime.
+  "compatibility_date": "2026-11-25",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "vars": {
+    "PHOTO_STUDIO_OWNER_EMAIL": "dev@emdash.local",
+    "PHOTO_STUDIO_LIBRARY": "owner-local",
+    "PHOTO_STUDIO_ORIGIN": "http://localhost:4321"
+  },
+  "services": [{ "binding": "PHOTO_STUDIO_COORDINATOR", "service": "photo-studio-local-coordinator", "remote": false }],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "emdash-local-spike", "database_id": "00000000-0000-0000-0000-000000000001", "remote": false },
+    { "binding": "REACTIONS", "database_name": "emdash-local-likes", "database_id": "00000000-0000-0000-0000-000000000003", "remote": false }
+  ],
+  "r2_buckets": [{ "binding": "MEDIA", "bucket_name": "emdash-local-media", "remote": false }]
+}

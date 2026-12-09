@@ -1,0 +1,42 @@
+---
+import { PortableText } from 'emdash/ui';
+import Blog from '../layouts/Blog.astro';
+import pages from '../../generated/hugo-pages.json';
+import PostCover from './PostCover.astro';
+import { projectMetadata } from '../embeds/metadata.mjs';
+import { renderMarkdownResult } from '../embeds/markdown.mjs';
+import { rendererFetch } from '../embeds/renderer';
+import { getSiteSettings, getSeoMeta } from 'emdash';
+import { getDb } from 'emdash/runtime';
+import { postImports } from '../imports.mjs';
+import { publication } from '../publication.mjs';
+import { isWriterCapture } from '../ia-writer/content.mjs';
+import shell from '../../generated/blog-shell.json';
+const { entry, locale = 'en' } = Astro.props;
+const imported = entry && (await postImports(await getDb(), [entry])).get(entry.data.id);
+const sourceKey = imported?.source_key;
+const sourcePath = pages.find(page => page.path === sourceKey || page.path === `post/${sourceKey}.md`)?.path;
+const presentation = projectMetadata(entry?.data || {});
+const untrusted = entry && (entry.data.content?.some(node => node._type === 'writerMarkdown') || await isWriterCapture(await getDb(), entry.data.id));
+Astro.locals.hugo = { sourcePath, slug: entry?.data.slug, locale, metadata: presentation.metadata, untrusted };
+const markdown = entry?.data.content?.filter(node => ['hugoMarkdown', 'writerMarkdown'].includes(node._type)).map(node => node.source).join('\n\n');
+const toc = presentation.toc && markdown ? (await renderMarkdownResult(markdown, Astro.locals.hugo, rendererFetch)).toc : '';
+const date = publication(entry?.data || {}, locale, (await getSiteSettings()).timezone, imported?.original_published_at);
+const seo = entry && getSeoMeta(entry, { siteUrl: Astro.url.origin, titleSeparator: '::',
+  path: `${locale === 'en' ? '' : `/${locale}`}/post/${entry.data.slug}/`, defaultDescription: entry.data.description || undefined });
+---
+<Blog title={entry?.data.title ?? 'Not found'} locale={locale} seo={seo} socialImages={entry?.data.social_images || []}>
+  {entry ? <article class="post">
+    <h1 class="post-title">{entry.data.title}</h1>
+    <div class="post-meta"><time class="post-date" datetime={date.iso}>{date.label}</time>
+      {presentation.tags.length > 0 && <span class="post-tags functional">&nbsp;{presentation.tags.map(tag => <><a href={`${locale === 'en' ? '' : `/${locale}`}/tags/${tag.slug}/`}>#{tag.label}</a>&nbsp;</>)}</span>}
+    </div>
+    <PostCover {...presentation} title={entry.data.title} context={Astro.locals.hugo} />
+    <div class="post-content">
+      {toc && <><h2>Table of Contents</h2><aside class="table-of-contents" set:html={toc} /></>}
+      <PortableText value={entry.data.content} />
+    </div>
+    <hr />
+    <Fragment set:html={shell.openring} />
+  </article> : <><h1>Not found</h1><p>Only published posts are visible here.</p></>}
+</Blog>

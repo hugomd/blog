@@ -1,0 +1,24 @@
+{
+  "name": "@hugomd/photo-studio-coordinator-proof",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.15"
+  },
+  "scripts": {
+    "test": "node --test coordinator.test.mjs uploads.test.mjs library.test.mjs migrate.test.mjs",
+    "types": "wrangler types worker-configuration.d.ts --config wrangler.jsonc && wrangler types signer-configuration.d.ts --config wrangler.signer.jsonc --env-interface SignerEnv --include-runtime false --include-main-module false",
+    "check": "npm run types && tsc --noEmit"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "miniflare": "5.20261201.0-beta",
+    "sharp": "0.35.6",
+    "typescript": "7.0.2",
+    "wrangler": "4.171.0"
+  },
+  "dependencies": {
+    "aws4fetch": "1.0.20"
+  }
+}

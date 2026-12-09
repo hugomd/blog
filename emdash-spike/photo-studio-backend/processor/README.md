@@ -66,7 +66,7 @@ All outputs are staged under caller-chosen **attempt-specific** keys. The proces
 
 ## Beta-only private deployment
 
-`wrangler.beta.jsonc` deploys **only** `blog-emdash-beta-photo-processor`. It does not deploy or bind the EmDash app or Hugo renderer. There is no public route, workers.dev endpoint or preview URL. A future beta coordinator can call it through a service binding; there is no Photo Studio UI or durable job acceptance yet.
+`wrangler.beta.jsonc` deploys **only** `blog-emdash-beta-photo-processor`. It does not deploy or bind the EmDash app or Hugo renderer. There is no public route, workers.dev endpoint or preview URL. The separate beta coordinator calls it through a private service binding and owns durable job acceptance; the native EmDash plugin provides the UI. See the [beta integration](../../README.md#native-photo-studio).
 
 The private Worker admits only originals under `blog-emdash-beta-processor/originals/` and writes under `blog-emdash-beta-processor/attempts/<attemptId>/<expected filename>`, using the configured account's R2 S3 endpoint. The caller supplies presigned capabilities; neither Worker nor container has an R2 bucket binding, broad storage credentials, catalog access or publication permissions. Do not pass production capabilities. Provision the new private beta bucket before submitting jobs; existing photo buckets are not reused.
 
@@ -87,4 +87,4 @@ The repository's `develop` branch automatically deploys the production Pages sit
 
 ## Not proven or implemented
 
-Real R2 presigning/CORS/conditional writes, durable acceptance/reconciliation in a DO, catalog promotion, EmDash admin integration, public/private publication and maximum-size/ten-minute media performance remain outside this proof. Native-process execution is not evidence of container isolation; the Docker mode exercises packaging and its declared resource limits but is not a security audit. Do not enable production originals or publish this unauthenticated processor to the Internet.
+Real R2 presigning/CORS/conditional writes, durable acceptance/reconciliation in a DO, catalog promotion, EmDash admin integration and public/private publication are covered separately by the coordinator suites and isolated beta checks. They remain outside this processor-only proof. Maximum-size/ten-minute media performance is uncharacterized. Native-process execution is not evidence of container isolation; the Docker mode exercises packaging and its declared resource limits but is not a security audit. Do not enable production originals or publish this unauthenticated processor to the Internet.

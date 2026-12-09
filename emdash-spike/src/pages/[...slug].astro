@@ -1,0 +1,30 @@
+---
+import { getEmDashEntry, getSeoMeta, getSiteSettings } from 'emdash';
+import { getDb } from 'emdash/runtime';
+import { PortableText } from 'emdash/ui';
+import Blog from '../layouts/Blog.astro';
+import { postImports } from '../imports.mjs';
+import { publication } from '../publication.mjs';
+// Native CMS links encode a nested slug as a single segment. Keep the legacy
+// slash-separated URL canonical, including links from the built-in sitemap.
+const slug = Astro.params.slug?.replace(/%2f/ig, '/');
+const { entry, error } = await getEmDashEntry('pages', slug, { locale: 'en' });
+if (error) throw error;
+if (!entry) Astro.response.status = 404;
+if (entry && slug !== Astro.params.slug) {
+  const canonical = new URL(Astro.url);
+  canonical.pathname = `/${entry.data.slug}/`;
+  return Astro.redirect(canonical.href, 301);
+}
+const imported = entry && (await postImports(await getDb(), [entry])).get(entry.data.id);
+Astro.locals.hugo = { sourcePath: imported?.source_key, slug: entry?.data.slug.split('/').at(-1), locale: 'en' };
+const date = entry?.data.show_date && publication(entry.data, 'en', (await getSiteSettings()).timezone, imported?.original_published_at);
+const seo = entry && getSeoMeta(entry, { siteUrl: Astro.url.origin, path: `/${entry.data.slug}/`, defaultDescription: entry.data.description || undefined });
+---
+<Blog title={entry?.data.title ?? 'Not found'} seo={seo}>
+  {entry ? <article class="post">
+    <h1 class="post-title">{entry.data.title}</h1>
+    {date && <div class="post-meta"><time class="post-date" datetime={date.iso}>{date.label}</time></div>}
+    <div class="post-content"><PortableText value={entry.data.content} /></div>
+  </article> : <><h1>Not found</h1><p>This page is not published.</p></>}
+</Blog>

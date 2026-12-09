@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { generateKeyPair, exportJWK, SignJWT } from 'jose';
 import { parse } from 'yaml';
-import { onRequest } from './handler.mjs';
+import { onRequest, createPublishingHandler } from './handler.mjs';
 
 const ORIGIN = 'https://blog.example';
 const BASE = `${ORIGIN}/publishing`;
@@ -44,7 +44,7 @@ function database(sqlite) {
   } };
 }
 
-async function fixture(t) {
+async function fixture(t, handler = onRequest) {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(schema);
   t.after(() => sqlite.close());
@@ -89,7 +89,7 @@ async function fixture(t) {
     if (!f.files.has(path)) return Response.json({}, { status: 404 });
     return Response.json({ type: 'file', encoding: 'base64', content: f.files.get(path), sha: fileSHA(f.files.get(path)), size: Buffer.from(f.files.get(path), 'base64').length });
   });
-  f.call = (path = '/', { owner = false, native = false, headers = {}, body, ...options } = {}) => onRequest({ env, request: new Request(`${BASE}${path}`, { ...options, body, headers: { 'CF-Connecting-IP': '192.0.2.1', ...(owner ? { 'Cf-Access-Jwt-Assertion': access } : {}), ...(native ? { Authorization: `Bearer ${TOKEN}` } : {}), ...headers } }) });
+  f.call = (path = '/', { owner = false, native = false, headers = {}, body, ...options } = {}) => handler({ env, request: new Request(`${BASE}${path}`, { ...options, body, headers: { 'CF-Connecting-IP': '192.0.2.1', ...(owner ? { 'Cf-Access-Jwt-Assertion': access } : {}), ...(native ? { Authorization: `Bearer ${TOKEN}` } : {}), ...headers } }) });
   f.form = (path, values, options = {}) => f.call(path, { owner: true, method: 'POST', body: new URLSearchParams(values), headers: { Origin: ORIGIN }, ...options });
   f.capture = (content = BODY) => f.call('/micropub', { native: true, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ type: ['h-entry'], properties: { name: ['From the train'], content: [content], 'post-status': ['draft'] } }) });
   f.row = id => sqlite.prepare('SELECT * FROM drafts WHERE id = ?').get(id);
@@ -744,5 +744,28 @@ test('existing-post updates cannot bypass disabled publication or change reposit
   f.env.CF_PAGES_BRANCH = 'other-branch';
   assert.equal((await f.form(path, f.fields(id, { intent: 'publish' }))).status, 409);
   assert.equal(f.row(id).status, 'draft');
+  assert.equal(f.commits, 0);
+});
+
+test('alternate capture destinations retain a private receipt across delivery failures', async t => {
+  let unavailable = true;
+  const f = await fixture(t, createPublishingHandler({
+    authorizeOwner: async () => { throw Object.assign(new Error('CMS sign-in required'), { status: 401 }); },
+    captureDraft: async row => {
+      if (unavailable) throw Object.assign(new Error('CMS unavailable'), { status: 503 });
+      return `${ORIGIN}/cms/${row.id}`;
+    },
+  }));
+  assert.equal((await f.call('/admin/', { owner: true })).status, 401);
+  assert.equal((await f.call('/micropub', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
+  assert.equal((await f.capture()).status, 503);
+  const receipt = f.sqlite.prepare('SELECT * FROM drafts').get();
+  assert.equal(receipt.status, 'draft');
+  assert.equal(JSON.parse(receipt.content).body, BODY);
+  unavailable = false;
+  const retried = await f.capture();
+  assert.equal(retried.status, 201);
+  assert.equal(retried.headers.get('Location'), `${ORIGIN}/cms/${receipt.id}`);
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS count FROM drafts').get().count, 1);
   assert.equal(f.commits, 0);
 });

@@ -1,0 +1,100 @@
+.photo-studio { max-width: 1060px; margin: 0 auto; padding: 28px 24px 64px; color: var(--text-color-kumo-default); }
+.photo-studio h1 { font-size: 30px; font-weight: 650; letter-spacing: -.03em; margin: 2px 0 6px; }
+.photo-studio h2 { font-size: 18px; font-weight: 600; }
+.photo-studio p { line-height: 1.6; }
+.studio-heading, .studio-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.studio-heading { margin-bottom: 28px; }
+.studio-eyebrow { font-size: 11px; font-weight: 650; letter-spacing: .12em; color: var(--text-color-kumo-subtle); }
+.studio-badge, .studio-state { border-radius: 6px; padding: 4px 9px; font-size: 12px; background: var(--color-kumo-tint); color: var(--text-color-kumo-strong); white-space: nowrap; }
+.studio-badge, .studio-state-succeeded { background: var(--color-kumo-success-tint); color: var(--text-color-kumo-success); }
+.studio-upload, .studio-preview { border: 1px solid var(--color-kumo-line); border-radius: 10px; padding: 24px; margin-bottom: 28px; }
+.studio-upload > p:first-of-type, .studio-heading > div > p:last-child, .studio-preview > p { color: var(--text-color-kumo-subtle); font-size: 14px; }
+.studio-upload label { display: block; font-size: 14px; font-weight: 550; margin: 20px 0 8px; }
+.studio-upload input { font-size: 14px; max-width: 100%; }
+.studio-upload input::file-selector-button { border: 1px solid var(--color-kumo-line); border-radius: 6px; padding: 8px 12px; margin-right: 12px; background: var(--color-kumo-control); color: var(--text-color-kumo-default); cursor: pointer; }
+.studio-upload input:focus-visible { outline: 2px solid var(--color-kumo-brand); outline-offset: 4px; }
+.studio-upload input:disabled { opacity: .6; }
+.studio-upload progress { display: block; width: 100%; margin-top: 12px; accent-color: #32734e; }
+.studio-resume { margin-top: 16px; font-size: 13px; overflow-wrap: anywhere; }
+.studio-resume small { display: block; margin-top: 6px; color: var(--text-color-kumo-subtle); }
+.studio-error { color: var(--text-color-kumo-danger); font-size: 14px; margin: 10px 0; overflow-wrap: anywhere; }
+.studio-section-heading { margin-bottom: 12px; }
+.studio-empty { border: 1px dashed var(--color-kumo-line); border-radius: 8px; padding: 32px 20px; color: var(--text-color-kumo-subtle); font-size: 14px; }
+.studio-jobs { list-style: none; padding: 0; margin: 0 0 16px; }
+.studio-jobs li { display: grid; grid-template-columns: 1fr auto 150px; align-items: center; gap: 18px; border-bottom: 1px solid var(--color-kumo-line); padding: 18px 0; }
+.studio-jobs strong { font-size: 14px; font-weight: 550; }
+.studio-jobs p { font-size: 12px; color: var(--text-color-kumo-subtle); margin-top: 4px; }
+.studio-jobs p.studio-error { color: var(--text-color-kumo-danger); }
+.studio-state-rejected, .studio-state-paused { color: var(--text-color-kumo-warning); background: var(--color-kumo-warning-tint); }
+.studio-state-running, .studio-state-committing { color: var(--text-color-kumo-info); background: var(--color-kumo-info-tint); }
+.studio-actions { text-align: right; }
+.studio-preview { margin-top: 28px; }
+.studio-preview img, .studio-preview video { display: block; max-width: 100%; max-height: 480px; margin: 16px auto; border-radius: 6px; background: #151719; }
+.studio-tabs, .studio-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0; }
+.studio-tabs { border-bottom: 1px solid var(--color-kumo-line); padding-bottom: 16px; }
+.studio-tabs [aria-pressed="true"] { outline: 2px solid var(--color-kumo-brand); outline-offset: 2px; }
+.studio-library a { color: var(--text-color-kumo-link); text-decoration: underline; }
+.studio-diff { padding: 16px; border: 1px solid var(--color-kumo-line); border-radius: 8px; margin: 16px 0; font-size: 13px; }
+.studio-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+.studio-card { border: 1px solid var(--color-kumo-line); border-radius: 10px; padding: 12px; min-width: 0; }
+.studio-card label { display: flex; align-items: start; gap: 8px; overflow-wrap: anywhere; font-size: 14px; font-weight: 550; margin: 12px 0 6px; }
+.studio-card p { font-size: 12px; color: var(--text-color-kumo-subtle); }
+.studio-thumb { display: flex; align-items: center; justify-content: center; width: 100%; height: 180px; background: var(--color-kumo-tint) center / cover; border-radius: 6px; overflow: hidden; }
+.studio-drag { display: block; width: 100%; text-align: left; touch-action: pan-y; cursor: grab; font-size: 14px; border-radius: 6px; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.studio-drag > span:last-child { display: block; padding: 10px 0 0; overflow-wrap: anywhere; }
+.studio-drag img { pointer-events: none; -webkit-user-drag: none; }
+.studio-drag:focus-visible { outline: 2px solid var(--color-kumo-brand); outline-offset: 2px; }
+.studio-card-dragging { background: var(--color-kumo-base); box-shadow: 0 12px 32px #0004; outline: 2px solid var(--color-kumo-brand); }
+.studio-card-dragging .studio-drag { cursor: grabbing; }
+.studio-order-help { font-size: 14px; margin: 16px 0; color: var(--text-color-kumo-subtle); }
+.studio-order-grid .studio-toolbar { margin: 8px 0 0; }
+.studio-order-grid button, .studio-order-bar button { min-width: 44px; min-height: 44px; }
+.studio-order-bar { position: sticky; bottom: max(16px, env(safe-area-inset-bottom)); z-index: 4; padding: 12px; border: 1px solid var(--color-kumo-line); border-radius: 10px; background: var(--color-kumo-base); box-shadow: 0 4px 20px #0002; }
+.studio-order-bar .studio-error { flex-basis: 100%; margin: 0; }
+.studio-order-bar label { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 14px; }
+.studio-order-bar select { max-width: 100%; min-height: 44px; padding: 8px; border: 1px solid var(--color-kumo-line); border-radius: 6px; background: var(--color-kumo-control); color: var(--text-color-kumo-default); font-size: 16px; }
+.studio-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.studio-card .studio-warning { color: var(--text-color-kumo-warning); }
+.photo-studio.studio-editor-dialog { top: 50%; width: 640px; max-width: calc(100vw - 32px); height: min(850px, calc(100dvh - 64px)); max-height: none; padding: 0; margin: 0; overflow: hidden; background: var(--color-kumo-base); }
+.studio-editor { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.studio-editor-header, .studio-editor-footer { flex: none; padding: 16px 24px; background: var(--color-kumo-base); }
+.studio-editor-header { display: flex; align-items: start; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--color-kumo-line); }
+.studio-editor-header > div { min-width: 0; overflow-wrap: anywhere; }
+.studio-editor-header h2 { margin: 0; }
+.studio-editor-header p, .studio-editor-footer p { font-size: 13px; color: var(--text-color-kumo-subtle); }
+.studio-editor-footer p.studio-error { color: var(--text-color-kumo-danger); }
+.studio-editor-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px 24px 20px; }
+.studio-editor-footer { border-top: 1px solid var(--color-kumo-line); }
+.studio-editor-footer .studio-toolbar { margin: 10px 0 0; }
+.studio-editor button { min-height: 44px; }
+.studio-editor summary { cursor: pointer; padding: 12px 0; font-size: 14px; }
+.studio-editor label, .studio-search { display: block; margin: 12px 0; font-size: 14px; }
+.studio-editor input:not([type=checkbox]), .studio-editor select, .studio-editor textarea, .studio-search input { display: block; width: 100%; max-width: 100%; border: 1px solid var(--color-kumo-line); border-radius: 6px; padding: 9px 12px; margin-top: 6px; background: var(--color-kumo-control); color: var(--text-color-kumo-default); }
+.studio-editor input:not([type=checkbox]), .studio-editor select, .studio-editor textarea { font-size: 16px; }
+.studio-editor textarea { resize: vertical; }
+.studio-editor input:focus-visible, .studio-editor select:focus-visible, .studio-editor textarea:focus-visible, .studio-search input:focus-visible { outline: 2px solid var(--color-kumo-brand); outline-offset: 2px; }
+.studio-editor input[type=checkbox] { margin-right: 8px; }
+.studio-editor fieldset { min-width: 0; }
+.studio-editor fieldset fieldset { margin: 20px 0; padding: 12px; border: 1px solid var(--color-kumo-line); border-radius: 8px; }
+.studio-editor fieldset:disabled { opacity: .65; }
+.studio-album-order { padding: 0; list-style: none; }
+.studio-album-order li { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.studio-album-order li span { flex: 1; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .photo-studio { padding: 20px 12px 40px; }
+  .studio-heading { align-items: flex-start; flex-direction: column; }
+  .studio-upload, .studio-preview { padding: 18px; }
+  .studio-jobs li { grid-template-columns: 1fr auto; gap: 10px; }
+  .studio-actions { grid-column: 1 / -1; text-align: left; }
+  .studio-grid { grid-template-columns: 1fr; }
+  .studio-grid.studio-order-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .studio-order-grid .studio-card { padding: 8px; }
+  .studio-order-grid .studio-thumb { height: 120px; }
+  .studio-order-bar label { width: 100%; }
+  .studio-order-bar select { flex: 1; min-width: 0; }
+  /* Match the admin's dialog selector so its default mobile gutters do not win. */
+  body:has(> #admin-root) .photo-studio.studio-editor-dialog { inset: 0; translate: none; transform: none; width: 100%; max-width: none; height: 100dvh; border-radius: 0; }
+  .studio-editor-header { padding: max(16px, env(safe-area-inset-top)) 16px 16px; }
+  .studio-editor-body { padding: 4px 16px 20px; }
+  .studio-editor-footer { padding: 12px 16px max(16px, env(safe-area-inset-bottom)); }
+}

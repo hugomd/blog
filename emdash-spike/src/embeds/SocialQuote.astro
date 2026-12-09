@@ -1,0 +1,9 @@
+---
+const { node } = Astro.props;
+let href;
+try { const url = new URL(node.permalink); if (url.protocol === 'https:' && !url.username && !url.password) href = url.href; } catch {}
+---
+<blockquote class="functional social-quote">
+  <p>{node.quote}</p>
+  <footer>— {node.author} {href && <a href={href} rel="noopener noreferrer">View original</a>}</footer>
+</blockquote>

@@ -1,0 +1,12 @@
+/node_modules/
+/.astro/
+/.wrangler/
+/.amp/
+/dist/
+/generated/
+/public/
+/emdash-env.d.ts
+/renderer/worker-configuration.d.ts
+/.emdash/
+.env*
+.dev.vars*

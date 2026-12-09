@@ -1,0 +1,7 @@
+---
+import Archive from '../../../components/Archive.astro';
+import { archivePage } from '../../../archive.mjs';
+const page = await archivePage('fr', Astro.params.slug);
+if (!page.title) Astro.response.status = 404;
+---
+<Archive tag={Astro.params.slug} locale="fr" page={page} />

@@ -1,0 +1,13 @@
+---
+import { Image } from 'emdash/ui';
+import { renderMarkdown } from '../embeds/markdown.mjs';
+import { rendererFetch } from '../embeds/renderer';
+const { image, caption, title, context } = Astro.props;
+const captionHTML = image && caption ? await renderMarkdown(caption, context, rendererFetch) : '';
+const publicImage = image?.provider === 'local' && image.id
+  ? { ...image, src: `/post-cover/${encodeURIComponent(image.id)}` } : image;
+---
+{image && <figure class="post-cover">
+  <Image image={publicImage} alt={typeof image === 'object' && image.alt || title} placeholder={false} />
+  {captionHTML && <figcaption class="center" set:html={captionHTML.replace(/^<p>([\s\S]*)<\/p>\s*$/, '$1')} />}
+</figure>}

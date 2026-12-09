@@ -1,0 +1,6 @@
+---
+import Archive from '../../components/Archive.astro';
+import { archivePage } from '../../archive.mjs';
+const page = await archivePage('fr');
+---
+<Archive locale="fr" page={page} />

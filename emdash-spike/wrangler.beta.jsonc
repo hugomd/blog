@@ -1,0 +1,32 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "blog-emdash-beta",
+  "account_id": "70ad80d093fce03f33c77a4b3505107b",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-07",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "beta.hugo.md", "custom_domain": true }],
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "triggers": { "crons": ["17 3 * * *"] },
+  "vars": {
+    "POCKET_ID_CLIENT_ID": "be78073d-eba4-42f3-84c6-f2eeae3fbad5",
+    "POCKET_ID_OWNER_SUBJECT": "0f873913-a56c-4951-9900-fb4b02ec2cdf",
+    "PHOTO_STUDIO_OWNER_EMAIL": "cloudflare@hu.md",
+    "PHOTO_STUDIO_LIBRARY": "owner-beta",
+    "PHOTO_STUDIO_ORIGIN": "https://beta.hugo.md"
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "blog-emdash-beta", "database_id": "b8279146-0799-48b3-ab5c-d468a7174b49" },
+    { "binding": "REACTIONS", "database_name": "blog-emdash-beta", "database_id": "b8279146-0799-48b3-ab5c-d468a7174b49" }
+  ],
+  "r2_buckets": [
+    { "binding": "MEDIA", "bucket_name": "blog-emdash-beta-media" }
+  ],
+  "kv_namespaces": [{ "binding": "SESSION", "id": "df25ecce709843a786e1ac5d92a55b33" }],
+  "services": [
+    { "binding": "HUGO_RENDERER", "service": "blog-emdash-beta-renderer" },
+    { "binding": "PHOTO_STUDIO_COORDINATOR", "service": "blog-emdash-beta-photo-coordinator" }
+  ]
+}

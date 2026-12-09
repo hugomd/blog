@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "blog-emdash-beta-photo-signer",
+  "account_id": "70ad80d093fce03f33c77a4b3505107b",
+  "main": "signer.ts",
+  "compatibility_date": "2026-12-08",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "vars": {
+    "STORAGE_ENDPOINT": "https://70ad80d093fce03f33c77a4b3505107b.r2.cloudflarestorage.com",
+    "STORAGE_BUCKET": "blog-emdash-beta-processor"
+  },
+  "secrets": { "required": ["R2_ACCESS_KEY_ID", "R2_SECRET_ACCESS_KEY"] }
+}

@@ -1,0 +1,11 @@
+{
+  "rules": [{
+    "allowed": {
+      "origins": ["https://beta.hugo.md"],
+      "methods": ["GET", "HEAD", "PUT"],
+      "headers": ["Content-Type", "Range"]
+    },
+    "exposeHeaders": ["ETag"],
+    "maxAgeSeconds": 600
+  }]
+}

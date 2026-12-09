@@ -169,7 +169,8 @@ async function publish(row, env, db, source) {
   if (!completed) fail(409, 'This draft changed in another tab. Reload to check its publication status.');
 }
 
-export async function onRequest({ request, env }) {
+export function createPublishingHandler({ authorizeOwner = owner, captureDraft } = {}) {
+return async function onRequest({ request, env }) {
   let base = PREFIX;
   let admin = false;
   try {
@@ -196,7 +197,7 @@ export async function onRequest({ request, env }) {
       return new Response(null, { status: result.status, headers: result.headers });
     }
     if (admin) {
-      await owner(request, env);
+      await authorizeOwner(request, env);
       if (request.method === 'POST' && request.headers.get('Origin') !== configured.origin) fail(403, 'Submit changes from this writing desk, not another website.');
     }
     if (path === '/metadata' && request.method === 'GET') return response(200, {
@@ -284,8 +285,9 @@ export async function onRequest({ request, env }) {
       const hash = await digest(JSON.stringify(source));
       const now = new Date().toISOString();
       await db.prepare('INSERT INTO drafts (id, source_hash, content, created_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(source_hash) DO NOTHING').bind(id, hash, JSON.stringify(draft), now, now).run();
-      const saved = await db.prepare('SELECT id FROM drafts WHERE source_hash = ?').bind(hash).first();
-      return response(201, null, 'application/json', { Location: `${base}/admin/drafts/${saved.id}` });
+      const saved = await db.prepare('SELECT * FROM drafts WHERE source_hash = ?').bind(hash).first();
+      const location = captureDraft ? await captureDraft(saved) : `${base}/admin/drafts/${saved.id}`;
+      return response(201, null, 'application/json', { Location: location });
     }
     if (path === '/admin/authorize' && ['GET', 'POST'].includes(request.method)) {
       const data = request.method === 'POST' ? await payload(request) : {};
@@ -468,4 +470,7 @@ export async function onRequest({ request, env }) {
     if (admin) return response(status, page('Could not finish', `<p class="eyebrow">Writing desk</p><h1>Let’s keep your words safe.</h1><div class="notice error" role="alert">${escape(message)}</div><p><a href="${base}/admin/">Return to your drafts</a></p>`, base), 'text/html');
     return response(status, { error: status === 401 ? 'unauthorized' : 'invalid_request', error_description: message }, 'application/json', status === 401 ? { 'WWW-Authenticate': 'Bearer' } : {});
   }
+};
 }
+
+export const onRequest = createPublishingHandler();

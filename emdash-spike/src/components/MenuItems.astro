@@ -1,0 +1,9 @@
+---
+import { localNavigation } from '../navigation.mjs';
+const { items } = Astro.props;
+---
+{items.map(item => <li class={item.cssClasses || undefined}>
+  <a href={localNavigation(item.url)} target={item.target || undefined} rel={item.target === '_blank' ? 'noopener noreferrer' : undefined}
+    title={item.titleAttr || undefined}>{item.label}</a>
+  {item.children?.length > 0 && <ul><Astro.self items={item.children} /></ul>}
+</li>)}

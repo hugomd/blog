@@ -1,0 +1,33 @@
+---
+import Blog from '../layouts/Blog.astro';
+import shell from '../../generated/blog-shell.json';
+import { renderMarkdown } from '../embeds/markdown.mjs';
+import { rendererFetch } from '../embeds/renderer';
+import { projectMetadata } from '../embeds/metadata.mjs';
+import PostCover from './PostCover.astro';
+import { publication } from '../publication.mjs';
+import { getDb } from 'emdash/runtime';
+import { postImports } from '../imports.mjs';
+const { locale = 'en', page, entries, hasMore, settings } = Astro.props;
+const home = locale === 'en' ? '/' : `/${locale}/`;
+const language = shell.languages[locale];
+const imports = await postImports(await getDb(), entries);
+const posts = await Promise.all(entries.map(async post => ({
+  date: publication(post.data, locale, settings.timezone, imports.get(post.data.id)?.original_published_at),
+  ...post, descriptionHTML: post.data.description ? await renderMarkdown(post.data.description, { slug: post.data.slug, locale, untrusted: true }, rendererFetch) : '',
+})));
+---
+<Blog locale={locale}>
+  <div class="posts">{posts.map(post => <article>
+    <h1 class="post-title"><a href={`${home}post/${post.data.slug}/`}>{post.data.title}</a></h1>
+    <div class="post-meta"><time class="post-date" datetime={post.date.iso}>{post.date.label}</time></div>
+    <PostCover {...projectMetadata(post.data)} title={post.data.title} context={{ slug: post.data.slug, locale }} />
+    <div class="post-content" set:html={post.descriptionHTML} />
+    <a href={`${home}post/${post.data.slug}/`}>{language.readMore}</a>
+  </article>)}</div>
+  <div class="pagination">
+    <span class="button previous">{page > 1 && <a href={page === 2 ? home : `${home}?page=${page - 1}`}>{language.newerPosts}</a>}</span>
+    {hasMore && <span class="button next"><a href={`${home}?page=${page + 1}`}>{language.olderPosts}</a></span>}
+  </div>
+  {import.meta.env.DEV && <p class="meta"><a href="/_emdash/api/setup/dev-bypass?redirect=/_emdash/admin">Sign in as local demo admin</a>. Development-only; never use real drafts in this demo.</p>}
+</Blog>
