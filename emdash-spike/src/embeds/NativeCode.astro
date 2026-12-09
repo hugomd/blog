@@ -1,0 +1,9 @@
+---
+import { codeKey, renderNativeCodes } from './native-code.mjs';
+import { rendererFetch } from './renderer';
+const { node } = Astro.props;
+const html = Astro.locals.nativeCodes?.get(codeKey(node))
+  ?? (await renderNativeCodes([node], rendererFetch)).get(codeKey(node));
+---
+{node.filename && <div class="functional">{node.filename}</div>}
+<Fragment set:html={html} />

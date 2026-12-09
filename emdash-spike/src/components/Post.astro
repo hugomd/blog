@@ -1,5 +1,5 @@
 ---
-import { PortableText } from 'emdash/ui';
+import ContentBody from './ContentBody.astro';
 import Blog from '../layouts/Blog.astro';
 import pages from '../../generated/hugo-pages.json';
 import PostCover from './PostCover.astro';
@@ -12,6 +12,8 @@ import { postImports } from '../imports.mjs';
 import { publication } from '../publication.mjs';
 import { isWriterCapture } from '../ia-writer/content.mjs';
 import shell from '../../generated/blog-shell.json';
+import { nativeHeadings } from '../embeds/headings.mjs';
+import TableOfContents from './TableOfContents.astro';
 const { entry, locale = 'en' } = Astro.props;
 const imported = entry && (await postImports(await getDb(), [entry])).get(entry.data.id);
 const sourceKey = imported?.source_key;
@@ -21,6 +23,7 @@ const untrusted = entry && (entry.data.content?.some(node => node._type === 'wri
 Astro.locals.hugo = { sourcePath, slug: entry?.data.slug, locale, metadata: presentation.metadata, untrusted };
 const markdown = entry?.data.content?.filter(node => ['hugoMarkdown', 'writerMarkdown'].includes(node._type)).map(node => node.source).join('\n\n');
 const toc = presentation.toc && markdown ? (await renderMarkdownResult(markdown, Astro.locals.hugo, rendererFetch)).toc : '';
+const headings = presentation.toc ? nativeHeadings(entry?.data.content) : [];
 const date = publication(entry?.data || {}, locale, (await getSiteSettings()).timezone, imported?.original_published_at);
 const seo = entry && getSeoMeta(entry, { siteUrl: Astro.url.origin, titleSeparator: '::',
   path: `${locale === 'en' ? '' : `/${locale}`}/post/${entry.data.slug}/`, defaultDescription: entry.data.description || undefined });
@@ -34,7 +37,8 @@ const seo = entry && getSeoMeta(entry, { siteUrl: Astro.url.origin, titleSeparat
     <PostCover {...presentation} title={entry.data.title} context={Astro.locals.hugo} />
     <div class="post-content">
       {toc && <><h2>Table of Contents</h2><aside class="table-of-contents" set:html={toc} /></>}
-      <PortableText value={entry.data.content} />
+      {!toc && headings.length > 0 && <><h2>Table of Contents</h2><aside class="table-of-contents"><nav id="TableOfContents"><TableOfContents headings={headings} /></nav></aside></>}
+      <ContentBody value={entry.data.content} />
     </div>
     <hr />
     <Fragment set:html={shell.openring} />

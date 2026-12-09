@@ -1,0 +1,13 @@
+---
+const { headings } = Astro.props;
+const level = Math.min(...headings.map(heading => heading.level));
+const sections = [];
+for (const heading of headings) {
+  if (!sections.length || heading.level === level) sections.push({ heading, children: [] });
+  else sections.at(-1).children.push(heading);
+}
+---
+<ul>{sections.map(({ heading, children }) => <li>
+  <a href={`#${heading.id}`}>{heading.text}</a>
+  {children.length > 0 && <Astro.self headings={children} />}
+</li>)}</ul>

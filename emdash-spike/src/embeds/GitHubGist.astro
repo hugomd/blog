@@ -1,0 +1,5 @@
+---
+const { node } = Astro.props;
+const url = /^https:\/\/gist.github.com\/[a-zA-Z0-9_-]+\/[a-f0-9]+\.js(?:\?file=[^#]*)?$/.test(node.url || '') ? node.url : null;
+---
+{url && !Astro.locals.hugo?.untrusted && <script is:inline src={url}></script>}

@@ -1,5 +1,5 @@
 ---
-import { PortableText } from 'emdash/ui';
+import ContentBody from './ContentBody.astro';
 import PostCover from './PostCover.astro';
 import { projectMetadata } from '../embeds/metadata.mjs';
 const { entry } = Astro.props;
@@ -8,4 +8,4 @@ const { entry } = Astro.props;
 const content = [...(entry.data.content || [])];
 ---
 <PostCover {...projectMetadata(entry.data)} title={entry.data.title} context={Astro.locals.hugo} />
-<PortableText value={content} />
+<ContentBody value={content} />

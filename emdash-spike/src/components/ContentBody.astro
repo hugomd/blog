@@ -1,0 +1,12 @@
+---
+import { PortableText } from 'emdash/ui';
+import { contentComponents } from '../embeds/components';
+import { renderNativeCodes } from '../embeds/native-code.mjs';
+import { rendererFetch } from '../embeds/renderer';
+const { value = [] } = Astro.props;
+// One renderer request per body, even for a tutorial with dozens of code blocks.
+// Keep code results request-local; RSS can render several bodies in one request.
+const cache = Astro.locals.nativeCodes ??= new Map();
+for (const [key, html] of await renderNativeCodes(value, rendererFetch)) cache.set(key, html);
+---
+<PortableText value={value} components={contentComponents} />

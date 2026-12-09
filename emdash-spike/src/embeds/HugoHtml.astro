@@ -1,0 +1,7 @@
+---
+import { sanitizeMarkdownHtml } from './markdown.mjs';
+const { node } = Astro.props;
+// Capture provenance remains authoritative after the Markdown block is gone.
+const html = Astro.locals.hugo?.untrusted ? sanitizeMarkdownHtml(node.html) : node.html;
+---
+<Fragment set:html={html} />

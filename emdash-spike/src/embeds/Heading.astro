@@ -1,0 +1,6 @@
+---
+import { headingId } from './headings.mjs';
+const { node } = Astro.props;
+const Tag = node.style;
+---
+<Tag id={headingId(node)} style={node.textAlign ? `text-align: ${node.textAlign}` : undefined}><slot /></Tag>

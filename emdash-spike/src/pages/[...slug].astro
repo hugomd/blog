@@ -1,7 +1,7 @@
 ---
 import { getEmDashEntry, getSeoMeta, getSiteSettings } from 'emdash';
 import { getDb } from 'emdash/runtime';
-import { PortableText } from 'emdash/ui';
+import ContentBody from '../components/ContentBody.astro';
 import Blog from '../layouts/Blog.astro';
 import { postImports } from '../imports.mjs';
 import { publication } from '../publication.mjs';
@@ -25,6 +25,6 @@ const seo = entry && getSeoMeta(entry, { siteUrl: Astro.url.origin, path: `/${en
   {entry ? <article class="post">
     <h1 class="post-title">{entry.data.title}</h1>
     {date && <div class="post-meta"><time class="post-date" datetime={date.iso}>{date.label}</time></div>}
-    <div class="post-content"><PortableText value={entry.data.content} /></div>
+    <div class="post-content"><ContentBody value={entry.data.content} /></div>
   </article> : <><h1>Not found</h1><p>This page is not published.</p></>}
 </Blog>
