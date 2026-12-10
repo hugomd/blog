@@ -1,5 +1,5 @@
 ---
-import { getWidgetArea, getMenu, getEmDashCollection, getSiteSettings } from 'emdash';
+import { getEmDashCollection } from 'emdash';
 import { PortableText } from 'emdash/ui';
 import MenuItems from './MenuItems.astro';
 import PostCover from './PostCover.astro';
@@ -7,11 +7,9 @@ import { projectMetadata } from '../embeds/metadata.mjs';
 import { publication } from '../publication.mjs';
 import { getDb } from 'emdash/runtime';
 import { postImports } from '../imports.mjs';
-const { name, locale = 'en' } = Astro.props;
-const area = await getWidgetArea(name);
-const settings = await getSiteSettings();
+const { name, locale = 'en', area, settings, menus } = Astro.props;
 const widgets = await Promise.all((area?.widgets || []).map(async widget => {
-  const menu = widget.type === 'menu' && widget.menuName ? await getMenu(widget.menuName, { locale, trailingSlash: 'always' }) : null;
+  const menu = widget.type === 'menu' && widget.menuName ? menus.get(widget.menuName) : null;
   let posts = [];
   if (widget.type === 'component' && widget.componentId === 'core:recent-posts') {
     const result = await getEmDashCollection('posts', { locale, limit: Math.max(1, Math.min(20, Math.floor(Number(widget.componentProps?.count) || 5))), orderBy: { published_at: 'desc', id: 'asc' } });

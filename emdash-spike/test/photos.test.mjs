@@ -10,6 +10,7 @@ import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
+import assets from '../generated/assets.json' with { type: 'json' };
 
 test('local photostream fixtures deliver distinct valid 4×3 BlurHashes for every photo', async () => {
   const generated = JSON.parse(await readFile(new URL('../generated/photos.json', import.meta.url)));
@@ -108,8 +109,8 @@ test('EmDash likes use its own database, same-origin authorization and the curre
   } finally { f.close(); }
 });
 
-for (const origin of ['https://beta.hugo.md', 'https://hugo.md'])
-for (const base of ['/photos', '/studio-photos']) test(`Studio gallery serves published media, feeds and sessions under ${origin}${base}`, async () => {
+for (const origin of ['https://beta.hugo.md', 'https://hugo.md']) test(`Studio gallery serves published media, feeds and sessions under ${origin}/photos`, async () => {
+  const base = '/photos';
   const f = fixture(), key = 'd'.repeat(64), release = 'e'.repeat(32);
   for (const photo of f.catalog.photos) for (const field of ['src', 'thumbnail'])
     photo[field] = photo[field].replace('https://photos.example', 'https://beta.hugo.md/studio-photos/media');
@@ -134,11 +135,15 @@ for (const base of ['/photos', '/studio-photos']) test(`Studio gallery serves pu
         headers: { 'X-Photo-Size': String(body?.length || 0), 'X-Photo-ETag': 'test' } });
     } } };
   const script = await readFile(new URL('../public/spike/photos.js', import.meta.url), 'utf8');
-  const call = (path, init) => studioGallery(new Request(`${origin}${base}/${path}`, init), env, shell, script);
+  const galleryShell = await readFile(new URL('../generated/photos.html', import.meta.url), 'utf8');
+  const call = (path, init) => studioGallery(new Request(`${origin}${base}/${path}`, init), env, galleryShell, script);
   try {
     const page = await call('');
     assert.equal(page.headers.get('x-robots-tag'), origin === 'https://hugo.md' ? null : 'noindex, nofollow');
     const html = await page.text();
+    assert.ok(html.includes(`src="${assets[`${base}/gallery.js`]}"`));
+    assert.ok(html.includes(`href="${assets['/spike/photos.css']}"`));
+    assert.ok(html.includes(`url('${assets['/fonts/newsreader-variable-v2.woff2']}')`));
     assert.ok(html.includes(`data-manifest="${base}/index.json"`));
     assert.ok(html.includes(`${origin}${base}/media/photos/${imageID}/2560.jpg`));
     const publicCatalog = await (await call('index.json')).json();
@@ -146,7 +151,11 @@ for (const base of ['/photos', '/studio-photos']) test(`Studio gallery serves pu
     assert.equal(publicCatalog.photos[1].src, `${origin}${base}/media/photos/${imageID}/2560.jpg`);
     assert.equal((await call(imageID)).headers.get('location'), `${origin}${base}/${imageID}/`);
     assert.ok((await (await call(`${imageID}/`)).text()).includes(`rel="canonical" href="${origin}${base}/${imageID}/"`));
-    assert.ok((await (await call('gallery.js')).text()).includes(`'${base}/'`));
+    const legacyScript = await call('gallery.js');
+    assert.equal(legacyScript.headers.get('cache-control'), 'no-store');
+    const hashedScript = await readFile(new URL(`../public${assets[`${base}/gallery.js`]}`, import.meta.url), 'utf8');
+    assert.equal(hashedScript, await legacyScript.text(), 'Static script must preserve namespace-specific navigation');
+    assert.ok(hashedScript.includes(`'${base}/'`));
     for (const path of ['index.xml', 'media/index.xml']) {
       const feed = await call(path);
       assert.equal(feed.status, 200);
@@ -174,6 +183,8 @@ for (const base of ['/photos', '/studio-photos']) test(`Studio gallery serves pu
     assert.equal(response.status, 200);
     assert.ok(response.headers.get('set-cookie').includes(`Path=${base}/private/${albumID}/`));
     const headers = { Cookie: response.headers.get('set-cookie').split(';')[0] };
+    const privatePage = await call(`private/${albumID}/`, { headers });
+    assert.ok((await privatePage.text()).includes(`src="${assets[`${base}/gallery.js`]}"`));
     const catalog = await (await call(`private/${albumID}/catalog`, { headers })).json();
     assert.equal(catalog.photos[0].thumbnail, `${base}/private/${albumID}/media/${imageID}/640.jpg`);
     const privateImage = await call(`private/${albumID}/media/${imageID}/640.jpg`, { headers });
@@ -204,8 +215,9 @@ test('public delivery caches immutable images and revalidates changing catalogs 
   const key = `photos/${imageID}/640.jpg`, bytes = new Uint8Array([0, 17, 128, 255]);
   await bucket.put(key, bytes);
   const call = (path, init) => mf.dispatchFetch(`${origin}${path}`, init);
-  const catalogs = [];
-  for (const base of ['/photos', '/studio-photos']) {
+  let tag;
+  {
+    const base = '/photos';
     const path = `${base}/media/${key}`;
     const head = await call(path, { method: 'HEAD' });
     assert.equal(head.status, 200);
@@ -226,8 +238,7 @@ test('public delivery caches immutable images and revalidates changing catalogs 
     assert.equal(index.headers.get('cdn-cache-control'), null);
     assert.equal(index.headers.get('etag'), `"${createHash('sha256').update(body).digest('hex')}"`);
     assert.equal(JSON.parse(body).photos[0].src, `${origin}${base}/media/photos/${imageID}/2560.jpg`);
-    const tag = index.headers.get('etag');
-    catalogs.push({ base, tag });
+    tag = index.headers.get('etag');
     const checked = await call(`${base}/index.json`, { headers: { 'If-None-Match': tag } });
     assert.equal(checked.status, 304);
     assert.equal(checked.headers.get('x-photo-cache'), 'HIT');
@@ -236,19 +247,21 @@ test('public delivery caches immutable images and revalidates changing catalogs 
     assert.equal(missing.headers.get('cache-control'), 'no-store');
     assert.equal((await call(`${base}/private/${albumID}/media/${imageID}/640.jpg`)).headers.get('x-photo-cache'), null);
   }
-  assert.notEqual(catalogs[0].tag, catalogs[1].tag, 'rewritten namespaces have different validators');
+  for (const path of ['/studio-photos/', '/studio-photos/index.json', `/studio-photos/media/${key}`]) {
+    const removed = await call(path);
+    assert.equal(removed.status, 404);
+    assert.equal(removed.headers.get('location'), null);
+  }
   await bucket.put(`photos/${videoID}/640.jpg`, 'newly published');
   assert.equal(await (await call(`/photos/media/photos/${videoID}/640.jpg`)).text(), 'newly published', '404 must not hide a later publication');
   await bucket.delete(key);
   assert.deepEqual(new Uint8Array(await (await call(`/photos/media/${key}`)).arrayBuffer()), bytes, 'already-public cached copies survive deletion');
   catalog.photos = [];
   await bucket.put('index.json', JSON.stringify(catalog));
-  assert.equal((await call('/photos/index.json', { headers: { 'If-None-Match': catalogs[0].tag } })).status, 304);
+  assert.equal((await call('/photos/index.json', { headers: { 'If-None-Match': tag } })).status, 304);
   await delay(31_000);
-  for (const { base, tag } of catalogs) {
-    const refreshed = await call(`${base}/index.json`, { headers: { 'If-None-Match': tag } });
-    assert.equal(refreshed.status, 200, 'expired catalog must expose the publication change');
-    assert.notEqual(refreshed.headers.get('etag'), tag);
-    assert.deepEqual((await refreshed.json()).photos, []);
-  }
+  const refreshed = await call('/photos/index.json', { headers: { 'If-None-Match': tag } });
+  assert.equal(refreshed.status, 200, 'expired catalog must expose the publication change');
+  assert.notEqual(refreshed.headers.get('etag'), tag);
+  assert.deepEqual((await refreshed.json()).photos, []);
 });

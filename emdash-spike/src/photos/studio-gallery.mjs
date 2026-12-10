@@ -2,11 +2,12 @@ import { onRequest as photos } from './handler.mjs';
 import { deliveryBucket } from './studio-storage.mjs';
 import { onRequest as privatePhotos, video } from '../../../photo-access/handler.mjs';
 import { rss } from '../../photo-studio-backend/coordinator/catalog.mjs';
+import assets from '../../generated/assets.json' with { type: 'json' };
 
 export async function studioGallery(request, env, shell, script, context) {
   const url = new URL(request.url);
-  const catalog = /^\/(photos|studio-photos)\/index\.json$/.test(url.pathname);
-  const image = /^\/(photos|studio-photos)\/media\/photos\/[a-f0-9]{32}\/(640|1280|2560)\.jpg$/.test(url.pathname);
+  const catalog = url.pathname === '/photos/index.json';
+  const image = /^\/photos\/media\/photos\/[a-f0-9]{32}\/(640|1280|2560)\.jpg$/.test(url.pathname);
   if ((!catalog && !image) || !['GET', 'HEAD'].includes(request.method)
     || !env.PHOTO_STUDIO_COORDINATOR || !env.ALBUM_SESSION_SECRET)
     return serveGallery(request, env, shell, script);
@@ -52,13 +53,13 @@ export async function studioGallery(request, env, shell, script, context) {
   return new Response(response.body, { status: response.status, headers });
 }
 
-// Both URL spaces use the migrated library. Adapt published delivery URLs
+// Use the migrated library. Adapt published delivery URLs
 // without rewriting stored catalogs or publishing pending Studio edits.
 async function serveGallery(request, env, shell, script) {
   const original = new URL(request.url);
   if (!env.PHOTO_STUDIO_COORDINATOR || !env.ALBUM_SESSION_SECRET) return new Response(null, { status: 503 });
   const read = ['GET', 'HEAD'].includes(request.method);
-  const base = original.pathname === '/photos' || original.pathname.startsWith('/photos/') ? '/photos' : '/studio-photos';
+  const base = '/photos';
   if (original.pathname === base) {
     original.pathname += '/';
     return new Response(null, { status: 308, headers: { Location: original.href } });
@@ -68,7 +69,7 @@ async function serveGallery(request, env, shell, script) {
   const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
     ...(env.PUBLIC_INDEXING === 'true' ? {} : { 'X-Robots-Tag': 'noindex, nofollow' }) };
   if (path === 'gallery.js') return new Response(read && request.method !== 'HEAD'
-    ? script.replaceAll('\\/photos\\/', `\\${base}\\/`).replaceAll("'/photos/'", `'${base}/'`) : null,
+    ? script : null,
   { status: read ? 200 : 405, headers: { ...headers, 'Content-Type': 'text/javascript' } });
   const storedPublicBucket = deliveryBucket(env.PHOTO_STUDIO_COORDINATOR, 'public');
   const publicBucket = { ...storedPublicBucket, async get(key, options) {
@@ -111,7 +112,7 @@ async function serveGallery(request, env, shell, script) {
     PUBLIC_INDEXING: env.PUBLIC_INDEXING,
     ALBUM_SESSION_SECRET: env.ALBUM_SESSION_SECRET,
     PUBLIC_PHOTO_MEDIA_URL: `${original.origin}${base}/media`,
-    ASSETS: { fetch: async () => new Response(shell.replace('/spike/photos.js', `${base}/gallery.js`)
+    ASSETS: { fetch: async () => new Response(shell.replace(assets['/spike/photos.js'], assets[`${base}/gallery.js`])
       .replaceAll('https://photos.hugo.md/index.xml', `${base}/index.xml`),
     { headers: { 'Content-Type': 'text/html; charset=utf-8' } }) },
   };

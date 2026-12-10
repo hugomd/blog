@@ -9,6 +9,7 @@ import { catalog as pageCatalog, inventory } from '../renderer/catalog.mjs';
 import { metadataFields, tagTaxonomy } from '../src/embeds/metadata.mjs';
 import { displayFields, legacyFields } from './finalize-metadata.mjs';
 import { pageCollection } from './import-pages.mjs';
+import { fingerprintAssets } from './fingerprint-assets.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const app = fileURLToPath(new URL('../', import.meta.url));
@@ -41,8 +42,6 @@ const i18n = Object.fromEntries(await Promise.all(Object.keys(config.languages).
 const analytics = process.env.EMDASH_PRODUCTION === '1'
   ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "794443e15d524367b1376fe6c72b0d1e"}'></script>` : '';
 await writeFile(join(output, 'blog-shell.json'), JSON.stringify({ languages: config.languages, paginate: config.paginate, footer, footerSpecial, footerScript, openring, i18n, analytics }));
-// Hugo inlines the theme stylesheet; the layout imports this copy as text.
-await copyFile(join(root, 'themes/simple/assets/css/style.css'), join(output, 'blog.css'));
 
 // Deliberately allowlisted public examples; never enumerate the draft directory.
 const examples = ['no-posts-in-2023', 'tailscale-split-dns', 'render-tweets-statically', 'pleroma-shortcode', 'this-blog-is-decentralised.fr', 'now-review-app-post',
@@ -86,8 +85,10 @@ if (!validation.valid) throw Error(validation.errors.join('\n'));
 await writeFile(join(output, 'seed.json'), JSON.stringify(deployed
   ? { ...seed, meta: { name: 'Hugo’s Blog' }, settings: { title: 'Hugo’s Blog' }, content: {} } : seed, null, 2));
 
+const assetSources = {};
 for (const [from, to] of [
   ['assets/js/photos.js', 'spike/photos.js'], ['assets/css/photos.css', 'spike/photos.css'],
+  ['themes/simple/assets/css/style.css', 'spike/blog.css'],
   ['themes/simple/assets/css/sidenote.css', 'spike/sidenote.css'], ['themes/simple/assets/css/syntax.css', 'spike/syntax.css'],
   ['themes/simple/assets/js/quicklink.umd.js', 'js/quicklink.umd.js'],
   ['static/css/extra.css', 'css/extra.css'],
@@ -99,14 +100,20 @@ for (const [from, to] of [
   const dest = join(app, 'public', to);
   await mkdir(join(dest, '..'), { recursive: true });
   await copyFile(join(root, from), dest);
+  if (/\.(css|js|woff2?)$/.test(to)) assetSources[`/${to}`] = await readFile(dest);
 }
+assetSources['/photos/gallery.js'] = assetSources['/spike/photos.js'];
+const assets = await fingerprintAssets(join(app, 'public'), assetSources);
+await writeFile(join(output, 'assets.json'), JSON.stringify(assets, null, 2));
+// Keep Hugo's inline theme CSS, with the same hashed font URLs as its preloads.
+await copyFile(join(app, 'public', assets['/spike/blog.css']), join(output, 'blog.css'));
 
 let shell = await readFile(join(root, 'layouts/partials/photos.html'), 'utf8');
 shell = shell.replace(/\{\{ \$description :=[^]*?\}\}/, '')
   .replace(/\{\{ \$font :=[^]*?\}\}/, '').replace(/\{\{ \$style :=[^]*?\}\}/, '').replace(/\{\{ \$script :=[^]*?\}\}/, '');
 const replacements = { '.Title': 'Photostream', '.Site.Title': 'Hugo’s Blog', '$description': 'Photographs, videos and albums by Hugo, from travels and everyday life.', '.Permalink': 'https://hugo.md/photos/',
   '"images/avatar.jpg" | absURL': 'https://hugo.md/images/avatar.jpg', '"img/favicon.png" | relURL': '/favicon.ico',
-  '$font.RelPermalink': '/fonts/newsreader-variable-v2.woff2', '$style.RelPermalink': '/spike/photos.css', '$script.RelPermalink': '/spike/photos.js',
+  '$font.RelPermalink': assets['/fonts/newsreader-variable-v2.woff2'], '$style.RelPermalink': assets['/spike/photos.css'], '$script.RelPermalink': assets['/spike/photos.js'],
   '.Params.photoAlbum': '', '"/" | relURL': '/', '"photos/" | relURL': '/photos/' };
 for (const [key, value] of Object.entries(replacements)) shell = shell.replaceAll(`{{ ${key} }}`, value);
 const icons = [...shell.matchAll(/\{\{ \(resources.Get "([^\"]+)"\).Content \| safeHTML \}\}/g)];

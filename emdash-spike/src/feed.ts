@@ -15,8 +15,8 @@ const xml = (value: string) => value.replace(/[<>&"']/g, char => ({ '<': '&lt;',
 // EmDash 1.7's blog template owns its RSS route (there is no core RSS endpoint
 // or full-text setting). Follow its latest-20/caching policy, retaining our
 // locale URLs and full Portable Text rendering instead of excerpt-only items.
-export async function feed({ url, request, locals }: APIContext, locale: 'en' | 'fr' = 'en') {
-  const { entries, error } = await getEmDashCollection('posts', { locale, limit: 20, orderBy: { published_at: 'desc', id: 'asc' } });
+export async function feed({ url, request, locals, cache }: APIContext, locale: 'en' | 'fr' = 'en') {
+  const { entries, error, cacheHint } = await getEmDashCollection('posts', { locale, limit: 20, orderBy: { published_at: 'desc', id: 'asc' } });
   if (error) throw error;
   const db = await getDb();
   const imports = await postImports(db, entries);
@@ -53,6 +53,8 @@ export async function feed({ url, request, locals }: APIContext, locale: 'en' | 
   }
   const language = shell.languages[locale];
   const link = new URL(locale === 'en' ? '/' : '/fr/', url.origin).href;
+  locals.publicBlogCache = true;
+  if (cache.enabled) cache.set({ maxAge: 86400, tags: cacheHint.tags });
   return new Response(`<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>${xml(language.title)}</title><link>${xml(link)}</link><description>${xml(language.description)}</description><language>${locale}</language><atom:link href="${xml(url.href)}" rel="self" type="application/rss+xml"/><lastBuildDate>${new Date().toUTCString()}</lastBuildDate>${items.join('')}</channel></rss>`, {
     // EmDash middleware overrides this with private, no-store in draft/edit mode.
     headers: { 'Content-Type': 'application/rss+xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600',

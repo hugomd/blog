@@ -37,6 +37,22 @@ The new route is `000628c3dd11497fa4fa2b16ed0cfb32` in zone `777d9e4d9041576f62c
 
 Returning the editor to beta also requires restoring its custom domain, iA Writer origin and processor-bucket CORS. The prior frontend version is `6a269769-1ff5-4c3f-a9d0-054f871269ce`; the prior coordinator is `a361d605-dcf0-4c82-96c8-cb9cd0a8714f`. Confirm routes and cron schedules separately from code rollback. Prior settings, deployment IDs, CORS, DNS, the D1 bookmark and verification receipts are private under `.wrangler/backups/cutover-20261210/` in the cutover orb. Obtain approval before rollback.
 
+## Public blog caching
+
+Blog HTML and English/French RSS opt into Astro's Cloudflare route cache for **24 hours**, without serving stale content during refreshes or errors. EmDash's native publication/unpublication and menu, widget, taxonomy and settings writes request purges for matching tags. All blog HTML carries the posts/pages collection tags, including archives and recent-post widgets. A failed purge or direct database write can leave old content visible until the TTL expires or a later purge succeeds. New Worker versions start with separate caches.
+
+Blog HTML finishes rendering before response headers are committed, so nested layout/widget cache hints and rendering failures are accounted for. Cache misses and signed-in blog views therefore wait for the full HTML render; media still streams. Add new blog page route patterns to `src/route-cache.mjs` when extending the theme.
+
+Only anonymous successful GET/HEAD responses opt in. Cookies, Authorization, signed-in users, preview/edit queries, errors and private responses disable this route cache. `Vary: Cookie, Authorization, Host` separates anonymous hits from requests needing authentication and host-specific URLs. Photo delivery, protected albums, admin and APIs remain outside this route cache; their existing cache policies are unchanged. Browsers revalidate HTML; RSS retains its existing one-hour browser/feed-reader freshness, which an edge purge cannot revoke.
+
+The adapter enables Workers Caching in the generated deployment config. Production version `00e1f453-b631-4bdc-9310-01a966a353a5` deployed these changes on December 10. Live checks through SEA observed anonymous HTML and both feeds transition from `MISS` to `HIT`; homepage first-byte time was 1,889 ms on the miss and 37–39 ms on two hits. Cookie, Authorization and preview/edit probes returned `BYPASS` with `private, no-store`. This is a small same-deployment cold/warm sample, not a general latency benchmark. Publication-triggered tag purges, global propagation and real owner-session editing still need a live acceptance check; no production content was changed to test them.
+
+External theme/gallery CSS, fonts and JavaScript use build-generated SHA-256 URLs under `/assets/`, with `Cache-Control: public, max-age=31536000, immutable` from the generated `_headers`. Fonts are fingerprinted before rewriting and hashing CSS, so a font change also changes its referring stylesheet URL. The theme's main CSS stays inline, with hashed font references matching the font preloads; auxiliary CSS keeps its async loading and noscript fallback. Gallery JavaScript and Quicklink are served directly by Workers Static Assets. Stable legacy asset URLs remain available without immutable caching for older HTML. Astro continues to manage its own `/_astro/` assets. These rules do not change HTML, catalog or protected-media cache policies.
+
+`/photos/` is the only gallery. The old `/studio-photos` route and its script variant are removed, without redirects. Delivery still translates historical URLs inside stored catalogs to `/photos` without changing stored publications or pending Studio edits.
+
+Live checks verified every generated asset's SHA-256 and immutable header, zero transferred bytes for gallery CSS/JavaScript/font on a repeat Chromium visit, and 404 responses without redirects for the removed gallery paths. The homepage's post titles/links, photo catalog and likes matched the pre-deployment captures. The favicon deployment, all resource bindings and secret names, and the `17 3 * * *` CMS backup schedule were preserved. The prior frontend version is `1b38335b-8ea7-4e35-bb62-25ceb91b85be`; obtain approval before a code-only rollback.
+
 ## Run
 
 Requires Node 22.12+, npm and the repository's pinned Hugo **0.111.3 extended** (`bin/hugo`, managed by Hermit). From the repository root:

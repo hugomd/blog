@@ -1,7 +1,8 @@
 ---
 import { env } from 'cloudflare:workers';
-import { getMenu } from 'emdash';
+import { getMenuWithCacheHint, getWidgetAreaWithCacheHint, getSiteSettingsWithCacheHint } from 'emdash';
 import shell from '../../generated/blog-shell.json';
+import assets from '../../generated/assets.json';
 import MenuItems from '../components/MenuItems.astro';
 import BlogWidgets from '../components/BlogWidgets.astro';
 import { localNavigation } from '../navigation.mjs';
@@ -10,7 +11,23 @@ import style from '../../generated/blog.css?raw';
 // and Twitter templates: `type` is article for single pages, website for lists.
 const { title, locale = 'en', seo, socialImages = [], description, type = 'website', section, published, modified, prefetch } = Astro.props;
 const language = shell.languages[locale] ?? shell.languages.en;
-const [primary, footer] = await Promise.all(['primary', 'footer'].map(name => getMenu(name, { locale, trailingSlash: 'always' })));
+const [primaryResult, footerResult, areaResult, settingsResult] = await Promise.all([
+  ...['primary', 'footer'].map(name => getMenuWithCacheHint(name, { locale, trailingSlash: 'always' })),
+  getWidgetAreaWithCacheHint('footer'), getSiteSettingsWithCacheHint(),
+]);
+const { data: primary } = primaryResult, { data: footer } = footerResult;
+// Resolve widget menu dependencies before streaming the head/cache headers.
+const widgetMenus = await Promise.all([...new Set((areaResult.data?.widgets || [])
+  .filter(widget => widget.type === 'menu' && widget.menuName).map(widget => widget.menuName))]
+  .map(async name => [name, await getMenuWithCacheHint(name, { locale, trailingSlash: 'always' })]));
+Astro.locals.publicBlogCache = true;
+if (Astro.cache.enabled) Astro.cache.set({ maxAge: 86400, tags: [
+  // A small blog can invalidate all article/list pages on any publication.
+  // These are EmDash's native collection/taxonomy invalidation tags.
+  'posts', 'pages', 'emdash:taxonomy:tag',
+  ...[primaryResult, footerResult, areaResult, settingsResult, ...widgetMenus.map(([, result]) => result)]
+    .flatMap(result => result.cacheHint.tags || []),
+] });
 const fallback = [...language.menu.main].sort((a, b) => a.name.localeCompare(b.name))
   .map(item => ({ label: item.name, url: item.url, children: [] }));
 const menu = (primary?.items ?? fallback).slice(0, language.params.showMenuItems);
@@ -33,10 +50,10 @@ const fonts = ['newsreader-variable-v2.woff2', 'newsreader-italic-v2.woff2', 'li
     <title>{seo?.title ? `${seo.title} :: ${language.title}` : title ? `${title} :: ${language.title}` : language.title}</title>
     <style is:inline set:html={style} />
     {['/spike/syntax.css', '/spike/sidenote.css', '/css/extra.css'].map(href => <>
-      <link rel="preload" href={href} as="style" onload="this.onload=null;this.rel='stylesheet'" />
-      <noscript><link rel="stylesheet" href={href} /></noscript>
+      <link rel="preload" href={assets[href]} as="style" onload="this.onload=null;this.rel='stylesheet'" />
+      <noscript><link rel="stylesheet" href={assets[href]} /></noscript>
     </>)}
-    {fonts.map(font => <link rel="preload" as="font" href={`/fonts/${font}`} crossorigin />)}
+    {fonts.map(font => <link rel="preload" as="font" href={assets[`/fonts/${font}`]} crossorigin />)}
     {prefetched?.map(href => <link rel="prefetch" href={href} as="document" />)}
     <link rel="icon" href="/favicon.ico" />
     <meta name="twitter:card" content={images.length ? 'summary_large_image' : 'summary'} />
@@ -62,12 +79,13 @@ const fonts = ['newsreader-variable-v2.woff2', 'newsreader-italic-v2.woff2', 'li
       <div class="left"><h3><a href="/">{language.title}</a></h3></div>
       <div class="right"><nav class="menu" aria-label="Primary"><ul><MenuItems items={menu} /></ul></nav></div>
     </header>
-    <main class="content"><slot /><BlogWidgets name="footer" locale={locale} /></main>
+    <main class="content"><slot /><BlogWidgets name="footer" locale={locale} area={areaResult.data}
+      settings={settingsResult.data} menus={new Map(widgetMenus.map(([name, result]) => [name, result.data]))} /></main>
     <footer class="footer"><nav class="menu" aria-label="Footer"><ul id="footer-list">
       {footer ? <><Fragment set:html={shell.footerSpecial} /><MenuItems items={footer.items} /><Fragment set:html={shell.footerScript} /></> : <Fragment set:html={shell.footer} />}
     </ul></nav></footer>
     </div>
-    <script is:inline src="/js/quicklink.umd.js"></script>
+    <script is:inline src={assets['/js/quicklink.umd.js']}></script>
     <script is:inline>quicklink.listen();</script>
     <Fragment set:html={shell.analytics} />
   </body>

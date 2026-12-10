@@ -1,5 +1,6 @@
 import { defineConfig } from 'astro/config';
 import cloudflare from '@astrojs/cloudflare';
+import { cacheCloudflare } from '@astrojs/cloudflare/cache';
 import react from '@astrojs/react';
 import emdash from 'emdash/astro';
 import { access, d1, r2 } from '@emdash-cms/cloudflare';
@@ -16,6 +17,7 @@ if (production && !pocket) throw new Error('Production requires EMDASH_POCKET_ID
 
 export default defineConfig({
   output: 'server',
+  cache: { provider: { ...cacheCloudflare(), entrypoint: new URL('./src/route-cache.mjs', import.meta.url) } },
   ...(pocket ? { session: { ttl: 8 * 60 * 60, cookie: { maxAge: 8 * 60 * 60, sameSite: 'lax', secure: deployed } } } : {}),
   vite: { define: { 'import.meta.env.PHOTO_STUDIO_LOCAL': JSON.stringify(!deployed && process.env.PHOTO_STUDIO_LOCAL === '1') } },
   adapter: cloudflare({ imageService: 'passthrough', ...(deployed ? { configPath: production ? './wrangler.production.jsonc' : './wrangler.beta.jsonc' } : {
@@ -26,6 +28,7 @@ export default defineConfig({
   server: { allowedHosts: process.env.SPIKE_HOST ? [process.env.SPIKE_HOST] : [] },
   i18n: { defaultLocale: 'en', locales: ['en', 'fr'] },
   integrations: [react(), iaWriter(), emdash({
+    middleware: { outer: './src/route-cache.mjs' },
     database: d1({ binding: 'DB' }),
     storage: r2({ binding: 'MEDIA' }),
     ...(deployed ? {
