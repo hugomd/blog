@@ -378,7 +378,8 @@ function animatePhoto(thumbnail, full, closing = false) {
   });
 }
 function preloadPhoto(photo) {
-  const image = preloadedImages.get(photo.src) || new Image();
+  if (preloadedImages.has(photo.src)) return preloadedImages.get(photo.src);
+  const image = new Image();
   image.fetchPriority = 'low';
   image.src = photo.src;
   image.decode().catch(() => {});
@@ -401,6 +402,8 @@ function renderViewer(changePhoto = false) {
   if (changePhoto) {
     releaseMedia();
     $('#media-error').hidden = true;
+    const full = isVideo(p) ? null : preloadedImages.get(p.src) || new Image();
+    if (full && !full.src) full.src = p.src;
     // Fresh pixels immediately, even when a previous full image is still loading.
     const display = isVideo(p) ? document.createElement('video') : new Image();
     display.id = 'zoom'; display.className = 'zoom';
@@ -433,16 +436,19 @@ function renderViewer(changePhoto = false) {
       });
       display.src = p.src;
     } else {
-      display.alt = p.alt; display.src = emptyImage; display.draggable = false;
-      const thumbnail = new Image(); thumbnail.src = p.thumbnail;
-      thumbnail.decode().then(() => {
-        if (zoom === display && viewer.open && display.src === emptyImage) display.src = thumbnail.src;
-      }).catch(() => {});
+      // A loaded full image must not go back through the placeholder/decode frame.
+      display.src = full.complete && full.naturalWidth ? full.src : emptyImage;
+      display.alt = p.alt; display.draggable = false;
+      if (display.src === emptyImage) {
+        const thumbnail = new Image(); thumbnail.src = p.thumbnail;
+        thumbnail.decode().then(() => {
+          if (zoom === display && viewer.open && display.src === emptyImage) display.src = thumbnail.src;
+        }).catch(() => {});
+      }
     }
     zoom.replaceWith(display); zoom = display;
     setZoom(false);
-    if (!isVideo(p)) {
-      const full = preloadedImages.get(p.src) || new Image(); full.src = p.src;
+    if (full && display.src !== full.src) {
       full.decode().then(() => { if (zoom === display && viewer.open) display.src = full.src; }).catch(() => {});
     }
     preloadAdjacentPhotos();
@@ -722,9 +728,12 @@ function dragSwipe(dx) {
     const preview = new Image();
     preview.className = 'zoom swipe-preview'; preview.alt = ''; preview.setAttribute('aria-hidden', 'true');
     preview.style.backgroundImage = placeholder((state.index + delta + state.photos.length) % state.photos.length);
-    preview.src = emptyImage;
-    const thumbnail = new Image(); thumbnail.src = p.thumbnail;
-    thumbnail.decode().then(() => { if (swipe?.preview === preview) preview.src = thumbnail.src; }).catch(() => {});
+    const full = preloadedImages.get(p.src);
+    preview.src = full?.complete && full.naturalWidth ? full.src : emptyImage;
+    if (preview.src === emptyImage) {
+      const thumbnail = new Image(); thumbnail.src = p.thumbnail;
+      thumbnail.decode().then(() => { if (swipe?.preview === preview) preview.src = thumbnail.src; }).catch(() => {});
+    }
     for (const [key, value] of Object.entries(target(p))) preview.style[key] = `${value}px`;
     viewer.append(preview); swipe.preview = preview; swipe.delta = delta;
   }
