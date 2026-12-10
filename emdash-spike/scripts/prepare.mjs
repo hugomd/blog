@@ -84,6 +84,7 @@ for (const [from, to] of [
   ['themes/simple/assets/css/style.css', 'spike/blog.css'], ['themes/simple/assets/css/sidenote.css', 'spike/sidenote.css'],
   ['themes/simple/assets/css/syntax.css', 'spike/syntax.css'],
   ['static/css/extra.css', 'css/extra.css'],
+  ['static/img/favicon.png', 'img/favicon.png'],
   ['content/images/avatar.jpg', 'images/avatar.jpg'], ['content/images/avatar@2x.jpg', 'images/avatar@2x.jpg'],
   ...['nextdns-screenshot-light.png', 'nextdns-screenshot-dark.png'].map(name => [`content/post/tailscale-split-dns/${name}`, `post/tailscale-split-dns/${name}`]),
   ...['newsreader-variable-v2.woff2', 'newsreader-variable.woff2', 'newsreader-italic.woff2', 'newsreader-italic-v2.woff2', 'berkeleymono.woff2', 'libre-franklin-variable.woff', 'ccsymbols.woff2', 'ccsymbols.woff'].map(name => [`themes/simple/assets/fonts/${name}`, `fonts/${name}`]),
@@ -97,7 +98,7 @@ let shell = await readFile(join(root, 'layouts/partials/photos.html'), 'utf8');
 shell = shell.replace(/\{\{ \$description :=[^]*?\}\}/, '')
   .replace(/\{\{ \$font :=[^]*?\}\}/, '').replace(/\{\{ \$style :=[^]*?\}\}/, '').replace(/\{\{ \$script :=[^]*?\}\}/, '');
 const replacements = { '.Title': 'Photostream', '.Site.Title': 'Hugo’s Blog', '$description': 'Photographs, videos and albums by Hugo, from travels and everyday life.', '.Permalink': 'https://hugo.md/photos/',
-  '"images/avatar.jpg" | absURL': 'https://hugo.md/images/avatar.jpg', '"img/favicon.png" | relURL': 'https://hugo.md/img/favicon.png',
+  '"images/avatar.jpg" | absURL': 'https://hugo.md/images/avatar.jpg', '"img/favicon.png" | relURL': '/favicon.ico',
   '$font.RelPermalink': '/fonts/newsreader-variable-v2.woff2', '$style.RelPermalink': '/spike/photos.css', '$script.RelPermalink': '/spike/photos.js',
   '.Params.photoAlbum': '', '"/" | relURL': '/', '"photos/" | relURL': '/photos/' };
 for (const [key, value] of Object.entries(replacements)) shell = shell.replaceAll(`{{ ${key} }}`, value);

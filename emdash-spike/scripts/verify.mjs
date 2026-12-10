@@ -26,6 +26,32 @@ const setup = await request('/_emdash/api/setup/dev-bypass', { method: 'POST' })
 assert.equal(setup.status, 200);
 cookie = setup.headers.getSetCookie().map(value => value.split(';')[0]).join('; ');
 assert.ok(cookie);
+const originalSettings = await api('/_emdash/api/settings');
+try {
+  await api('/_emdash/api/settings', { method: 'POST', headers: json(), body: JSON.stringify({ favicon: null }) });
+  for (const path of ['/', '/fr/', '/archive/', '/photos/']) {
+    const html = await (await request(path)).text();
+    assert.match(html, /<link rel="icon" href="\/favicon\.ico"\s*\/?\s*>/, `${path} exposes the site favicon`);
+  }
+  const fallback = await request('/favicon.ico');
+  assert.equal(fallback.status, 302);
+  assert.equal(fallback.headers.get('location'), '/img/favicon.png');
+  assert.equal(fallback.headers.get('cache-control'), 'no-store');
+  const image = await request('/img/favicon.png');
+  assert.equal(image.status, 200);
+  assert.match(image.headers.get('content-type'), /image\/png/);
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), await readFile(new URL('../../static/img/favicon.png', import.meta.url)));
+  const media = (await api('/_emdash/api/media')).items.find(item => item.mimeType.startsWith('image/') && item.status === 'ready');
+  assert.ok(media, 'Imported media fixture exists');
+  await api('/_emdash/api/settings', { method: 'POST', headers: json(), body: JSON.stringify({ favicon: { mediaId: media.id } }) });
+  const custom = await request('/favicon.ico');
+  assert.equal(custom.status, 302);
+  assert.equal(custom.headers.get('location'), media.url, 'The CMS-selected icon overrides the fallback');
+  assert.equal(custom.headers.get('cache-control'), 'no-store');
+} finally {
+  await api('/_emdash/api/settings', { method: 'POST', headers: json(), body: JSON.stringify({ favicon: originalSettings.favicon ?? null }) });
+}
+console.log('PASS: blog, French and photo pages expose the CMS favicon with the original icon as fallback');
 const seed = JSON.parse(await readFile(new URL('../generated/fixture-import.json', import.meta.url)));
 const publishedFixtures = [];
 for (const post of seed.content.posts) {

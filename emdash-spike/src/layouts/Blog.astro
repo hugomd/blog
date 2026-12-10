@@ -17,6 +17,7 @@ if (env.PUBLIC_INDEXING !== 'true') Astro.response.headers.set('X-Robots-Tag', '
   <head>
     <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>{seo?.title ? `${seo.title} :: ${language.title}` : title ? `${title} :: ${language.title}` : language.title}</title>
+    <link rel="icon" href="/favicon.ico" />
     <link rel="alternate" type="application/rss+xml" title={language.title} href={`${locale === 'en' ? '' : `/${locale}`}/index.xml`} />
     {seo && <>
       {seo.description && <meta name="description" content={seo.description} />}
