@@ -1,6 +1,16 @@
-# Beta backups and recovery
+# EmDash backups and recovery
 
 Use EmDash's native content archives and Cloudflare D1 Time Travel for the CMS. The Photo Studio coordinator supplements them with versioned media copies and its own database snapshot in private R2. No restic, separate encryption password or GitHub Actions job is needed.
+
+Production reuses the former beta stack in place. Resource names, the `owner-beta` library, `beta/` backup keys and operator commands stay unchanged. These commands now address production data despite their beta names; do not treat the old beta configuration as an isolated test environment.
+
+## December 10 cutover backups
+
+Editing was paused before capture. Native EmDash archive `backups/emdash-backup-2026-12-10T09-12-25-0dacb0c5.json` is in `blog-emdash-beta-media`, with a verified readback. The full 84-table CMS snapshot is also retained in `blog-emdash-backups` at `cutover/2026-12-10/cms-before.json`; it restored into local SQLite with matching data and passed integrity/foreign-key checks. Its SHA-256 is `ae61389f3903ad602670e53edb2832c909b52100e509470a4247b0df795598c7`. This full snapshot supplements the native JSON archive; it is not a newly scheduled full-D1 backup.
+
+The existing gap-backup code completed at 09:13:27 UTC and wrote `beta/snapshots/2026-12-10T09-13-27.882Z-47a9e63e-d287-4a48-8991-ed52b25d4633.json`. It covers all 656 objects / 655,960,009 bytes and the idle Studio database, reusing unchanged versioned copies and adding the new CMS archive. A temporary binding-only Worker invoked the job without any public route; it was deleted after the cutover.
+
+The frozen D1 bookmark is `000000b0-00000000-0000513d-3a7ff1b8da825e5b1a313c9ecc2189c3`, subject to normal Time Travel retention. Private local copies and receipts live in `.wrangler/backups/cutover-20261210/` in the cutover orb. Preserve newer production edits before considering any restoration. Routing rollback is described in the [production runbook](README.md#routing-rollback-preserves-newer-data).
 
 ## Native CMS archives complement D1 recovery
 
@@ -65,14 +75,34 @@ A separate local runtime check of that full capture loaded the restored Studio t
 
 Permanent regression coverage exercises exact text including NUL/Unicode, blobs, 64-bit integers, floating-point values, retained auto-increment sequences, R2 metadata, checksum corruption, concurrent database/object changes, active work and refusal to overwrite a restore destination. Real backup contents are not test fixtures.
 
+## Remote data recovery passed on December 9
+
+The [remote rehearsal](https://ampcode.com/threads/T-01a25736-a380-70c7-bb21-bc43b445759c) used a new D1 database, a new Photo Studio Durable Object namespace and four private R2 buckets under `blog-emdash-recovery-20261209`. Its Worker had no public route, workers.dev URL, preview URL, cron, signer or processor binding. All four buckets had public access disabled and no custom domains. Beta and production were not restored, redeployed or switched to these resources.
+
+| Check | Result |
+| --- | --- |
+| CMS database | All 84 application/sequence tables matched a fresh transactional source capture, including 53 posts and six Pages. D1 foreign-key and quick checks passed. |
+| Studio database | All eight application/sequence tables matched the completed R2 backup. The real coordinator read 83 photos/videos, four albums and revision 204. |
+| Media | All 653 objects / 651,662,108 bytes restored from backup R2; every SHA-256, size, key and HTTP/custom metadata value matched. |
+| Coordinator reads and writes | All 334 private original/derivative references resolved in the verified inventory. All 32 public thumbnails matched their backup hashes; a private-only photo was unavailable through public delivery. Creating and removing an unpublished test album left the published catalog unchanged. |
+| D1 Time Travel | A bookmark preceded a deliberate post-title change and a new test table. Restoring that bookmark removed the test table and recovered every original application schema and row. Only the disposable D1 was rolled back. |
+
+The CMS capture completed at 12:33:36 UTC; the Studio/media backup completed at 03:39:15 UTC. These are separate recovery points, not an atomic site snapshot. Two native CMS archives were restored intact with the media; the latest contained 52 posts and six Pages. They were not used to restore the CMS database. D1 Time Travel cannot clone a source bookmark into another database, so the rehearsal seeded a new database from the fresh capture and exercised Time Travel there.
+
+The media restore took about seven minutes, excluding provisioning and operator preparation. The runtime checks completed at 12:44:37 UTC. The disposable namespace, Worker, database, buckets and restored object copies were then deleted. Source backups were retained. Private inputs and reports remain under `emdash-spike/.wrangler/backups/remote-recovery-20261209/` in the rehearsal orb; the guarded operator harness is thread-local, not a supported remote-restore CLI.
+
+For another rehearsal, provision new private destinations, seed D1 with one transaction using bound text/blob values and exact numeric literals, then compare all tables. Bind large post bodies instead of embedding them in SQL: D1 limits each SQL statement to 100 KB. Use `PRAGMA quick_check` and `PRAGMA foreign_key_check`; remote D1 rejects `PRAGMA integrity_check`. Restore the idle Studio snapshot before normal library reads, stream backup objects into the isolated buckets, and verify bytes and metadata after writing. Exercise Time Travel only on the new database, validate coordinator reads and a disposable write, then remove the disposable resources.
+
+This proves remote data restoration and rollback, **not a complete site rebuild**. Runtime-secret recovery, a fresh owner sign-in, signed previews, new uploads/processing, protected-album sessions and the complete CMS/renderer frontend remain untested in a rebuilt remote environment. No synthetic session was counted as an owner login. Recovery from loss of the source D1 itself was not exercised; the clone used a fresh readable source capture rather than a recurring standalone D1 dump.
+
 ## Recovery boundaries
 
-The owner chose storage in the existing Cloudflare account. `blog-emdash-backups` has managed public access disabled and no custom domains. Its only lifecycle rule aborts unfinished multipart uploads after seven days. This setup protects against source deletion and orb loss, but does not survive loss of the whole Cloudflare account.
+The owner chose storage in the existing Cloudflare account. `blog-emdash-backups` has managed public access disabled and no custom domains. Its only lifecycle rule aborts unfinished multipart uploads after seven days. Its copies protect Studio/media against source deletion and orb loss; CMS recovery relies on D1 Time Travel within its retention window. This setup does not survive loss of the whole Cloudflare account.
 
 R2 provides its built-in encryption; no client-side encryption key is used. Keep Worker configuration, the matching application release and existing runtime secrets separately. In particular, retain the complete `EMDASH_ENCRYPTION_KEY` rotation list if encrypted plugin settings are used. Worker secrets are not exported by native backups or the gap job.
 
-Inspect native archive timestamps and gap manifest completion times, not just cron configuration. Gap failures fail the scheduled invocation and appear in Cloudflare logs; native backup failures are logged by EmDash. No independent missed-run alert is configured. The gaps job needs a quiet library and retries on its next nightly invocation. Periodically download and rehearse a backup. The migration and backup code remains uncommitted; save it through an approved Git delivery path before treating the application release as recoverable.
+Inspect native archive timestamps and gap manifest completion times, not just cron configuration. Gap failures fail the scheduled invocation and appear in Cloudflare logs; native backup failures are logged by EmDash. No independent missed-run alert is configured. The gaps job needs a quiet library and retries on its next nightly invocation. Periodically download and rehearse a backup. Keep the matching application release in the remote repository through an approved Git delivery path; local commits alone are not an off-orb release backup.
 
-A remote recovery needs approval for the exact isolated destination. Preserve the damaged state, stop writers, select a matching D1 recovery point and Studio/media snapshot, restore into isolated resources where supported, restore runtime keys, and verify sign-in, content, photo visibility, bytes and a disposable write before switching traffic. D1 Time Travel restores in place, so never invoke it against beta/production merely as a rehearsal. Remote Time Travel and full browser/login recovery have not been rehearsed. Do not overwrite populated beta/production or restart the old Go writer against its stale catalog.
+A remote recovery needs approval for the exact isolated destination. Preserve the damaged state, stop writers, select a matching D1 recovery point and Studio/media snapshot, restore into isolated resources where supported, restore runtime keys, and verify sign-in, content, photo visibility, bytes and a disposable write before switching traffic. D1 Time Travel restores in place, so never invoke it against beta/production merely as a rehearsal. Remote data restoration and Time Travel passed the December 9 rehearsal; full browser/login recovery remains outstanding. Do not overwrite populated beta/production or restart the old Go writer against its stale catalog.
 
 References: [EmDash backups and recovery](https://docs.emdashcms.com/guides/backups/), [D1 transactional batches](https://developers.cloudflare.com/d1/worker-api/d1-database/#batch), [Durable Object SQLite export](https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/#export-a-sqlite-database).

@@ -1,15 +1,16 @@
 import { onRequest as publicPhotos } from '../../../photo-access/public.mjs';
 import { onRequest as likes } from '../../../photo-access/likes.mjs';
 
-const headers = { 'Cache-Control': 'no-store', 'CDN-Cache-Control': 'no-store',
-  'X-Content-Type-Options': 'nosniff', 'X-Robots-Tag': 'noindex, nofollow' };
-
 export async function onRequest(context) {
   const { request, env } = context;
+  const headers = { 'Cache-Control': 'no-store', 'CDN-Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    ...(env.PUBLIC_INDEXING === 'true' ? {} : { 'X-Robots-Tag': 'noindex, nofollow' }) };
   const url = new URL(request.url);
   const read = ['GET', 'HEAD'].includes(request.method);
   let response;
   if (url.pathname.startsWith('/photos/private/')) {
+    headers['X-Robots-Tag'] = 'noindex, nofollow';
     // Keep the established password/share-link gateway and its host-only
     // sessions. HTTP redirects preserve an incoming fragment (including keys).
     // Never forward credentials or expose protected storage through this app.

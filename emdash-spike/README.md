@@ -1,6 +1,41 @@
-# EmDash migration spike and beta
+# EmDash blog
 
-An isolated Astro + EmDash 1.7.0 Worker. Local development uses **local** D1, R2 and session storage; the deployed **https://beta.hugo.md/** uses separate beta resources and does not replace Hugo or write to the existing publishing/photo databases. Use disposable sample text locally: EmDash's development sign-in shortcut intentionally grants demo-admin access. The deployed CMS uses Pocket ID mapped to the existing owner account, with EmDash enforcing sessions and permissions.
+Astro + EmDash 1.7.0 serves **https://hugo.md/** using the former beta Workers and storage. The beta hostname is retired. Local development uses **local** D1, R2 and session storage; use disposable sample text because the development sign-in shortcut grants demo-admin access. The deployed CMS uses Pocket ID mapped to the existing owner account, with EmDash enforcing sessions and permissions.
+
+## Production reuses the existing stack
+
+The December 10 cutover promoted beta in place, without copying data or renaming resources. The internal `blog-emdash-beta` names and `owner-beta` library remain; there is no separate beta testing site.
+
+`npm run build:production --prefix emdash-spike` builds for `https://hugo.md` with Pocket ID, secure session cookies, no development photo fixtures and public indexing enabled. Private albums and iA Writer endpoints retain their no-index policy. Existing photo catalogs use the current site's delivery URLs without republishing pending edits or changing captions.
+
+The frontend and coordinator `wrangler.production.jsonc` files target the **same Workers and resources** as their beta configs. The frontend's `hugo.md/*` Worker route runs in front of the existing proxied Pages DNS record, preserving the Hugo origin for routing rollback. The beta custom domain was detached. All Workers still disable workers.dev and preview URLs. Deploying either the beta or production config now changes the live stack; neither is a harmless preview.
+
+| Component | What stays in place |
+| --- | --- |
+| Frontend `blog-emdash-beta` | Existing D1 bound as both `DB` and `REACTIONS`, session KV, CMS media R2, Pocket ID client, secrets and login rate-limit namespace |
+| Photo coordinator | Existing Worker, `PhotoLibrary` namespace, `owner-beta` library, media buckets and backup bucket; only gallery/media origins change |
+| Photo signer and processor | Existing deployed services and credentials; keep their `wrangler.signer.beta.jsonc` / `wrangler.beta.jsonc` configurations |
+| Hugo renderer | Existing service, container and R2 render cache; keep `renderer/wrangler.jsonc` |
+
+The native EmDash backup schedule remains 03:17 UTC and the coordinator gap backup remains 03:37 UTC. Gap backups continue under `beta/` in `blog-emdash-backups`, retaining their existing history. The existing `backup-beta.mjs` CLI and [recovery runbook](BACKUPS.md) still address these same resources after promotion. Treat those commands as production operations once traffic moves; the word “beta” no longer implies disposable data.
+
+## Cutover checks passed; owner acceptance remains
+
+Frontend version `7c0627b0-32c1-43a8-987d-f2e5bdd54a25` and coordinator version `5863495c-0d16-45f3-9cb3-0866e740d4f9` serve production. All non-variable resource/secret bindings and both backup schedules matched their pre-cutover settings. The existing Pocket ID client already accepted the production callback; no client or secret replacement was needed. Processor-bucket CORS and the iA Writer plugin origin now use `https://hugo.md`.
+
+Beta editing was paused before the [fresh cutover backups](BACKUPS.md#december-10-cutover-backups). The published beta selection carried over unchanged: 32 photos and 25 likes, versus the former Hugo selection of 35 photos and 24 likes. No omitted photo was republished and no imported counter was added twice. The stopped Go Studio stayed stopped. Existing `photos.hugo.md` media and its legacy feed remain unchanged; new publications appear through `hugo.md/photos/` and its feed.
+
+Ten live page/feed/catalog/discovery endpoints returned 200. English, French and photo feeds matched the pre-cutover published content after the origin/date changes; the public photo catalog and likes also matched. Three existing thumbnails matched the legacy media hashes. Checked responses contained no beta URLs, public pages/feeds were indexable, the production Pocket ID redirect used the correct callback, and the anonymous users API returned 401. Chromium rendered the homepage and loaded the photo grid; opening a photo displayed the viewer and its existing six-like count.
+
+Complete a fresh owner sign-in, upload/publication and iA Writer acceptance on the owner's device. Browser cookies are host-scoped even though session storage is reused. Reconnect iA Writer using `https://hugo.md/ia-writer/`; its previous connections were preserved, but a native-client publishing test was not repeated. Runtime-secret recovery and a full rebuilt-site login remain outside these checks.
+
+For subsequent releases, build with `build:production` and deploy `dist/server/wrangler.json`; the `dist` directory contains whichever frontend target was built last. Use the coordinator's production config if it changes. The signer, processor and renderer needed no cutover-specific redeploy.
+
+## Routing rollback preserves newer data
+
+The new route is `000628c3dd11497fa4fa2b16ed0cfb32` in zone `777d9e4d9041576f62c3bd6c8031a6a3`. Removing that exact `hugo.md/*` route returns requests to the retained Pages project `blog` through the unchanged `blog-cti.pages.dev` CNAME. Record and reconcile any post-cutover writes before returning writers to Hugo; routing rollback does not merge CMS changes or likes into the old site. Do not restore an old database over newer edits.
+
+Returning the editor to beta also requires restoring its custom domain, iA Writer origin and processor-bucket CORS. The prior frontend version is `6a269769-1ff5-4c3f-a9d0-054f871269ce`; the prior coordinator is `a361d605-dcf0-4c82-96c8-cb9cd0a8714f`. Confirm routes and cron schedules separately from code rollback. Prior settings, deployment IDs, CORS, DNS, the D1 bookmark and verification receipts are private under `.wrangler/backups/cutover-20261210/` in the cutover orb. Obtain approval before rollback.
 
 ## Run
 
@@ -54,7 +89,7 @@ No public search interface existed in the Hugo theme. EmDash's search widget rem
 
 ## Backups and restore rehearsal
 
-Beta uses native EmDash daily content archives with seven-file retention and D1 Time Travel for complete CMS recovery. Native JSON archives have no built-in restore command. A nightly job in the existing Photo Studio coordinator covers the missing Studio database and four media buckets, retaining versioned copies in private R2 without restic or GitHub Actions. The [backup runbook](BACKUPS.md) records schedules, exclusions, download/restore commands and rehearsal evidence. Remote Time Travel, full login recovery and independent missed-run alerts remain unverified or unconfigured. Production and the stopped Go Studio were not changed.
+The promoted stack uses native EmDash daily content archives with seven-file retention and D1 Time Travel for complete CMS recovery. Native JSON archives have no built-in restore command. A nightly job in the existing Photo Studio coordinator covers the missing Studio database and four media buckets, retaining versioned copies in private R2 without restic or GitHub Actions. The [backup runbook](BACKUPS.md) records schedules, exclusions, download/restore commands and rehearsal evidence. Remote data restoration and Time Travel passed on disposable resources; full login recovery and independent missed-run alerts remain unverified or unconfigured. The rehearsal did not change production or restart the stopped Go Studio.
 
 ## Checks
 

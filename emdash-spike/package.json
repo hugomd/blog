@@ -23,6 +23,8 @@
     "test:photo-studio": "node --test photo-studio-backend/coordinator/api.test.mjs",
     "prebuild": "npm run prepare:fixtures",
     "build": "astro build",
+    "build:beta": "EMDASH_BETA=1 EMDASH_POCKET_ID=1 npm run build",
+    "build:production": "EMDASH_PRODUCTION=1 EMDASH_POCKET_ID=1 npm run build",
     "test": "node --test test/*.test.mjs",
     "test:integration": "node scripts/verify.mjs",
     "db:init": "wrangler d1 execute REACTIONS --local --file ../photo-access/likes.sql"

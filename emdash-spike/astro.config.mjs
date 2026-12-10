@@ -7,14 +7,18 @@ import { pocketID } from './src/auth/pocket-id.mjs';
 import { iaWriter } from './src/ia-writer/plugin.mjs';
 
 const beta = process.env.EMDASH_BETA === '1';
+const production = process.env.EMDASH_PRODUCTION === '1';
+const deployed = beta || production;
 // Opt in only after the owner/client are configured; default beta retains Access.
 const pocket = process.env.EMDASH_POCKET_ID === '1';
+if (beta && production) throw new Error('Select either beta or production, not both');
+if (production && !pocket) throw new Error('Production requires EMDASH_POCKET_ID=1');
 
 export default defineConfig({
   output: 'server',
-  ...(pocket ? { session: { ttl: 8 * 60 * 60, cookie: { maxAge: 8 * 60 * 60, sameSite: 'lax', secure: beta } } } : {}),
-  vite: { define: { 'import.meta.env.PHOTO_STUDIO_LOCAL': JSON.stringify(!beta && process.env.PHOTO_STUDIO_LOCAL === '1') } },
-  adapter: cloudflare({ imageService: 'passthrough', ...(beta ? { configPath: './wrangler.beta.jsonc' } : {
+  ...(pocket ? { session: { ttl: 8 * 60 * 60, cookie: { maxAge: 8 * 60 * 60, sameSite: 'lax', secure: deployed } } } : {}),
+  vite: { define: { 'import.meta.env.PHOTO_STUDIO_LOCAL': JSON.stringify(!deployed && process.env.PHOTO_STUDIO_LOCAL === '1') } },
+  adapter: cloudflare({ imageService: 'passthrough', ...(deployed ? { configPath: production ? './wrangler.production.jsonc' : './wrangler.beta.jsonc' } : {
     auxiliaryWorkers: [{ configPath: process.env.PHOTO_STUDIO_LOCAL === '1'
       ? './photo-studio-backend/coordinator/wrangler.local.jsonc'
       : './photo-studio-backend/coordinator/wrangler.jsonc', devOnly: true }],
@@ -24,8 +28,8 @@ export default defineConfig({
   integrations: [react(), iaWriter(), emdash({
     database: d1({ binding: 'DB' }),
     storage: r2({ binding: 'MEDIA' }),
-    ...(beta ? {
-      siteUrl: 'https://beta.hugo.md',
+    ...(deployed ? {
+      siteUrl: production ? 'https://hugo.md' : 'https://beta.hugo.md',
       ...(!pocket ? { auth: access({ teamDomain: 'hugomd.cloudflareaccess.com',
         audience: '1036d3ea68012b51c6c9dc3924776b69dbb4912ea913289b2baca212ad360f52', defaultRole: 50 }) } : {}),
     } : {}),

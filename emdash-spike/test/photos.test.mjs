@@ -108,10 +108,11 @@ test('EmDash likes use its own database, same-origin authorization and the curre
   } finally { f.close(); }
 });
 
-for (const base of ['/photos', '/studio-photos']) test(`Studio gallery serves published media, feeds and sessions under ${base}`, async () => {
+for (const origin of ['https://beta.hugo.md', 'https://hugo.md'])
+for (const base of ['/photos', '/studio-photos']) test(`Studio gallery serves published media, feeds and sessions under ${origin}${base}`, async () => {
   const f = fixture(), key = 'd'.repeat(64), release = 'e'.repeat(32);
   for (const photo of f.catalog.photos) for (const field of ['src', 'thumbnail'])
-    photo[field] = photo[field].replace('https://photos.example', `${origin}/studio-photos/media`);
+    photo[field] = photo[field].replace('https://photos.example', 'https://beta.hugo.md/studio-photos/media');
   for (const photo of f.catalog.photos) Object.assign(photo, { uploadedAt: '2026-12-01T00:00:00Z', capturedDate: '2022-01-01', tags: [], exif: {} });
   f.catalog.photos[1].caption = '/photos/ is a caption, not a route';
   f.catalog.protectedRelease = release;
@@ -125,6 +126,7 @@ for (const base of ['/photos', '/studio-photos']) test(`Studio gallery serves pu
     [`/delivery/public/photos/${videoID}/video.mp4`, '0123456789'],
   ]);
   const env = { REACTIONS: f.env.REACTIONS, ALBUM_SESSION_SECRET: 'test-only-session-secret-at-least-32-chars',
+    ...(origin === 'https://hugo.md' ? { PUBLIC_INDEXING: 'true' } : {}),
     PHOTO_STUDIO_COORDINATOR: { async fetch(url, options) {
       const body = objects.get(new URL(url).pathname);
       const range = options.headers['X-Photo-Range'] && JSON.parse(options.headers['X-Photo-Range']);
@@ -134,7 +136,9 @@ for (const base of ['/photos', '/studio-photos']) test(`Studio gallery serves pu
   const script = await readFile(new URL('../public/spike/photos.js', import.meta.url), 'utf8');
   const call = (path, init) => studioGallery(new Request(`${origin}${base}/${path}`, init), env, shell, script);
   try {
-    const html = await (await call('')).text();
+    const page = await call('');
+    assert.equal(page.headers.get('x-robots-tag'), origin === 'https://hugo.md' ? null : 'noindex, nofollow');
+    const html = await page.text();
     assert.ok(html.includes(`data-manifest="${base}/index.json"`));
     assert.ok(html.includes(`${origin}${base}/media/photos/${imageID}/2560.jpg`));
     const publicCatalog = await (await call('index.json')).json();
@@ -146,6 +150,7 @@ for (const base of ['/photos', '/studio-photos']) test(`Studio gallery serves pu
     for (const path of ['index.xml', 'media/index.xml']) {
       const feed = await call(path);
       assert.equal(feed.status, 200);
+      assert.equal(feed.headers.get('x-robots-tag'), origin === 'https://hugo.md' ? null : 'noindex, nofollow');
       const xml = await feed.text();
       assert.ok(xml.includes(`<link>${origin}${base}/${imageID}/</link>`));
       assert.ok(xml.includes(`href="${origin}${base}/media/index.xml"`));
@@ -173,6 +178,7 @@ for (const base of ['/photos', '/studio-photos']) test(`Studio gallery serves pu
     assert.equal(catalog.photos[0].thumbnail, `${base}/private/${albumID}/media/${imageID}/640.jpg`);
     const privateImage = await call(`private/${albumID}/media/${imageID}/640.jpg`, { headers });
     assert.match(privateImage.headers.get('cache-control'), /no-store/);
+    assert.match(privateImage.headers.get('x-robots-tag'), /noindex/);
     assert.equal(privateImage.headers.get('x-photo-cache'), null);
     assert.equal(await privateImage.text(), 'private image');
     assert.equal((await call(`private/${albumID}/media/${imageID}/640.jpg`)).status, 401);

@@ -13,6 +13,7 @@ import { pageCollection } from './import-pages.mjs';
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const app = fileURLToPath(new URL('../', import.meta.url));
 const output = join(app, 'generated');
+const deployed = process.env.EMDASH_BETA === '1' || process.env.EMDASH_PRODUCTION === '1';
 await mkdir(output, { recursive: true });
 await mkdir(join(app, 'public/spike'), { recursive: true });
 await writeFile(join(output, 'hugo-pages.json'), JSON.stringify((await pageCatalog(root)).map(({ path }) => ({ path }))));
@@ -75,7 +76,7 @@ await writeFile(join(output, 'fixture-import.json'), JSON.stringify(fixtures, nu
 seed.content = {};
 const validation = validateSeed(seed);
 if (!validation.valid) throw Error(validation.errors.join('\n'));
-await writeFile(join(output, 'seed.json'), JSON.stringify(process.env.EMDASH_BETA === '1'
+await writeFile(join(output, 'seed.json'), JSON.stringify(deployed
   ? { ...seed, meta: { name: 'Hugo’s Blog' }, settings: { title: 'Hugo’s Blog' }, content: {} } : seed, null, 2));
 
 for (const [from, to] of [
@@ -104,12 +105,12 @@ const icons = [...shell.matchAll(/\{\{ \(resources.Get "([^\"]+)"\).Content \| s
 for (const [token, path] of icons) shell = shell.replace(token, await readFile(join(root, 'assets', path), 'utf8'));
 if (shell.includes('{{')) throw Error('Unconverted gallery template expression');
 await writeFile(join(output, 'photos.html'), shell.replaceAll('https://photos.hugo.md/index.json', '/photos/index.json'));
-if (process.env.EMDASH_BETA === '1') {
+if (deployed) {
   await rm(join(app, 'public/spike/photos'), { recursive: true, force: true });
   await rm(join(app, 'public/spike/photos.json'), { force: true });
   await writeFile(join(output, 'photos.json'), JSON.stringify({ version: 1, photos: [], albums: [] }));
   await writeFile(join(output, 'photos-fixture.html'), '');
-  console.log('Prepared beta assets and schema without development content or photo fixtures.');
+  console.log('Prepared deployment assets and schema without development content or photo fixtures.');
   process.exit(0);
 }
 shell = shell.replaceAll('https://photos.hugo.md/index.json', '/spike/photos.json')

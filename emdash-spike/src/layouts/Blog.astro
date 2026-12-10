@@ -1,4 +1,5 @@
 ---
+import { env } from 'cloudflare:workers';
 import { getMenu } from 'emdash';
 import shell from '../../generated/blog-shell.json';
 import MenuItems from '../components/MenuItems.astro';
@@ -9,7 +10,7 @@ const [primary, footer] = await Promise.all(['primary', 'footer'].map(name => ge
 const fallback = [...language.menu.main].sort((a, b) => a.name.localeCompare(b.name))
   .map(item => ({ label: item.name, url: item.url, children: [] }));
 const menu = (primary?.items ?? fallback).slice(0, language.params.showMenuItems);
-Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+if (env.PUBLIC_INDEXING !== 'true') Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow');
 ---
 <!doctype html>
 <html lang={locale}>

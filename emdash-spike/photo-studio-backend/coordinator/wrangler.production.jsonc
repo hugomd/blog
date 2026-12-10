@@ -1,0 +1,35 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // Promote the existing coordinator so its Durable Object data stays in place.
+  "name": "blog-emdash-beta-photo-coordinator",
+  "account_id": "70ad80d093fce03f33c77a4b3505107b",
+  "main": "worker.ts",
+  "compatibility_date": "2026-12-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true, "traces": { "enabled": true } },
+  "triggers": { "crons": ["37 3 * * *"] },
+  "vars": {
+    "BACKUP_LIBRARY": "owner-beta",
+    "STORAGE_ENDPOINT": "https://70ad80d093fce03f33c77a4b3505107b.r2.cloudflarestorage.com",
+    "STORAGE_BUCKET": "blog-emdash-beta-processor",
+    "ALARM_INTERVAL_MS": "1000",
+    "ATTEMPT_TIMEOUT_MS": "960000",
+    "MEDIA_URL": "https://hugo.md/photos/media",
+    "GALLERY_URL": "https://hugo.md/photos"
+  },
+  "durable_objects": { "bindings": [{ "name": "LIBRARIES", "class_name": "PhotoLibrary" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["PhotoLibrary"] }],
+  "r2_buckets": [
+    { "binding": "PRIVATE_MEDIA", "bucket_name": "blog-emdash-beta-processor" },
+    { "binding": "PUBLIC_DELIVERY", "bucket_name": "blog-emdash-beta-photos-public" },
+    { "binding": "PROTECTED_DELIVERY", "bucket_name": "blog-emdash-beta-photos-protected" },
+    { "binding": "CMS_MEDIA", "bucket_name": "blog-emdash-beta-media" },
+    { "binding": "BACKUPS", "bucket_name": "blog-emdash-backups" }
+  ],
+  "services": [
+    { "binding": "PROCESSOR", "service": "blog-emdash-beta-photo-processor" },
+    { "binding": "SIGNER", "service": "blog-emdash-beta-photo-signer" }
+  ]
+}

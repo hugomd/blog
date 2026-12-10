@@ -52,7 +52,7 @@ export async function studioGallery(request, env, shell, script, context) {
   return new Response(response.body, { status: response.status, headers });
 }
 
-// Both beta URL spaces use the migrated library. Adapt published delivery URLs
+// Both URL spaces use the migrated library. Adapt published delivery URLs
 // without rewriting stored catalogs or publishing pending Studio edits.
 async function serveGallery(request, env, shell, script) {
   const original = new URL(request.url);
@@ -65,7 +65,8 @@ async function serveGallery(request, env, shell, script) {
   }
   if (!original.pathname.startsWith(`${base}/`)) return new Response(null, { status: 404 });
   const path = original.pathname.slice(base.length + 1);
-  const headers = { 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex, nofollow', 'X-Content-Type-Options': 'nosniff' };
+  const headers = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
+    ...(env.PUBLIC_INDEXING === 'true' ? {} : { 'X-Robots-Tag': 'noindex, nofollow' }) };
   if (path === 'gallery.js') return new Response(read && request.method !== 'HEAD'
     ? script.replaceAll('\\/photos\\/', `\\${base}\\/`).replaceAll("'/photos/'", `'${base}/'`) : null,
   { status: read ? 200 : 405, headers: { ...headers, 'Content-Type': 'text/javascript' } });
@@ -75,8 +76,10 @@ async function serveGallery(request, env, shell, script) {
     if (!object || key !== 'index.json') return object;
     const catalog = await object.json();
     for (const photo of catalog.photos || []) for (const field of ['src', 'thumbnail']) {
-      for (const prefix of ['/photos', '/studio-photos']) {
-        const old = `${original.origin}${prefix}/media/`;
+      // Restored publications can still contain beta URLs. Rebase delivery
+      // fields only; do not republish drafts or rewrite captions/external links.
+      for (const source of new Set([original.origin, 'https://beta.hugo.md'])) for (const prefix of ['/photos', '/studio-photos']) {
+        const old = `${source}${prefix}/media/`;
         if (photo[field]?.startsWith(old)) photo[field] = `${original.origin}${base}/media/${photo[field].slice(old.length)}`;
       }
     }
@@ -105,6 +108,7 @@ async function serveGallery(request, env, shell, script) {
   const forwarded = new Request(url, request);
   const gatewayEnv = {
     PUBLIC_PHOTOS: publicBucket, PROTECTED_PHOTOS: protectedBucket, REACTIONS: env.REACTIONS,
+    PUBLIC_INDEXING: env.PUBLIC_INDEXING,
     ALBUM_SESSION_SECRET: env.ALBUM_SESSION_SECRET,
     PUBLIC_PHOTO_MEDIA_URL: `${original.origin}${base}/media`,
     ASSETS: { fetch: async () => new Response(shell.replace('/spike/photos.js', `${base}/gallery.js`)
@@ -124,7 +128,7 @@ async function serveGallery(request, env, shell, script) {
   const type = resultHeaders.get('Content-Type') || '';
   const text = request.method !== 'HEAD' && (type.includes('text/html') || type.includes('application/json'));
   if (text) resultHeaders.delete('Content-Length');
-  resultHeaders.set('X-Robots-Tag', 'noindex, nofollow');
+  if (env.PUBLIC_INDEXING !== 'true') resultHeaders.set('X-Robots-Tag', 'noindex, nofollow');
   let body = response.body;
   if (text && type.includes('application/json')) {
     const value = await response.json();

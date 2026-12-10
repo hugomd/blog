@@ -1,4 +1,5 @@
 import type { APIContext } from 'astro';
+import { env } from 'cloudflare:workers';
 import { experimental_AstroContainer as AstroContainer } from 'astro/container';
 import { getEmDashCollection } from 'emdash';
 import { getDb } from 'emdash/runtime';
@@ -54,6 +55,7 @@ export async function feed({ url, request, locals }: APIContext, locale: 'en' | 
   const link = new URL(locale === 'en' ? '/' : '/fr/', url.origin).href;
   return new Response(`<?xml version="1.0" encoding="UTF-8"?>\n<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom"><channel><title>${xml(language.title)}</title><link>${xml(link)}</link><description>${xml(language.description)}</description><language>${locale}</language><atom:link href="${xml(url.href)}" rel="self" type="application/rss+xml"/><lastBuildDate>${new Date().toUTCString()}</lastBuildDate>${items.join('')}</channel></rss>`, {
     // EmDash middleware overrides this with private, no-store in draft/edit mode.
-    headers: { 'Content-Type': 'application/rss+xml; charset=utf-8', 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'public, max-age=3600' },
+    headers: { 'Content-Type': 'application/rss+xml; charset=utf-8', 'Cache-Control': 'public, max-age=3600',
+      ...(env.PUBLIC_INDEXING === 'true' ? {} : { 'X-Robots-Tag': 'noindex, nofollow' }) },
   });
 }
