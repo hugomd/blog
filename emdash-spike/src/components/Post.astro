@@ -6,7 +6,7 @@ import PostCover from './PostCover.astro';
 import { projectMetadata } from '../embeds/metadata.mjs';
 import { renderMarkdownResult } from '../embeds/markdown.mjs';
 import { rendererFetch } from '../embeds/renderer';
-import { getSiteSettings, getSeoMeta } from 'emdash';
+import { getSiteSettings, getSeoMeta, getEmDashCollection, getTranslations } from 'emdash';
 import { getDb } from 'emdash/runtime';
 import { postImports } from '../imports.mjs';
 import { publication } from '../publication.mjs';
@@ -25,14 +25,25 @@ const markdown = entry?.data.content?.filter(node => ['hugoMarkdown', 'writerMar
 const toc = presentation.toc && markdown ? (await renderMarkdownResult(markdown, Astro.locals.hugo, rendererFetch)).toc : '';
 const headings = presentation.toc ? nativeHeadings(entry?.data.content) : [];
 const date = publication(entry?.data || {}, locale, (await getSiteSettings()).timezone, imported?.original_published_at);
+const prefix = code => code === 'en' ? '' : `/${code}`;
+// Hugo's i18nlist partial and its previous/next links: newer on the left.
+const [{ translations = [] } = {}, { entries: posts = [], error } = {}] = entry ? await Promise.all([
+  getTranslations('posts', entry.data.id), getEmDashCollection('posts', { locale, orderBy: { published_at: 'desc', id: 'asc' } })]) : [];
+if (error) throw error;
+const translated = translations.filter(item => item.locale !== locale && item.status === 'published' && item.slug);
+const index = posts.findIndex(post => post.data.id === entry?.data.id);
+const [newer, older] = index < 0 ? [] : [posts[index - 1], posts[index + 1]];
 const seo = entry && getSeoMeta(entry, { siteUrl: Astro.url.origin, titleSeparator: '::',
   path: `${locale === 'en' ? '' : `/${locale}`}/post/${entry.data.slug}/`, defaultDescription: entry.data.description || undefined });
 ---
-<Blog title={entry?.data.title ?? 'Not found'} locale={locale} seo={seo} socialImages={entry?.data.social_images || []}>
+<Blog title={entry?.data.title ?? 'Not found'} locale={locale} seo={seo} socialImages={entry?.data.social_images || []}
+  type="article" section={entry && 'post'} published={date.iso || undefined} modified={entry?.data.updatedAt}>
   {entry ? <article class="post">
     <h1 class="post-title">{entry.data.title}</h1>
     <div class="post-meta"><time class="post-date" datetime={date.iso}>{date.label}</time>
       {presentation.tags.length > 0 && <span class="post-tags functional">&nbsp;{presentation.tags.map(tag => <><a href={`${locale === 'en' ? '' : `/${locale}`}/tags/${tag.slug}/`}>#{tag.label}</a>&nbsp;</>)}</span>}
+      {translated.length > 0 && <p class="functional">{shell.i18n[locale].translated.other}:
+        {translated.map(item => <>{' '}<a href={`${prefix(item.locale)}/post/${item.slug}/`}>{shell.languages[item.locale].languageName}</a></>)}</p>}
     </div>
     <PostCover {...presentation} title={entry.data.title} context={Astro.locals.hugo} />
     <div class="post-content">
@@ -42,5 +53,11 @@ const seo = entry && getSeoMeta(entry, { siteUrl: Astro.url.origin, titleSeparat
     </div>
     <hr />
     <Fragment set:html={shell.openring} />
+    {(newer || older) && <div class="pagination">
+      <span class="button previous">{newer && <a href={`${prefix(locale)}/post/${newer.data.slug}/`}>
+        <span class="button__icon">←</span> <span class="button__text">{newer.data.title}</span></a>}</span>
+      {older && <span class="button next"><a href={`${prefix(locale)}/post/${older.data.slug}/`}>
+        <span class="button__text">{older.data.title}</span> <span class="button__icon">→</span></a></span>}
+    </div>}
   </article> : <><h1>Not found</h1><p>Only published posts are visible here.</p></>}
 </Blog>

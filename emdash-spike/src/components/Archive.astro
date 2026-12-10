@@ -4,6 +4,7 @@ import { getDb } from 'emdash/runtime';
 import Blog from '../layouts/Blog.astro';
 import { postImports } from '../imports.mjs';
 import { publication } from '../publication.mjs';
+import shell from '../../generated/blog-shell.json';
 const { locale = 'en', tag, page: { entries, title } } = Astro.props;
 const imports = await postImports(await getDb(), entries);
 const settings = await getSiteSettings();
@@ -20,7 +21,7 @@ for (const post of entries) {
   years.get(year).get(month).push({ ...post, date });
 }
 ---
-<Blog title={title || 'Not found'} locale={locale}>
+<Blog title={title || 'Not found'} locale={locale} type={tag ? 'website' : 'article'} description={tag && shell.languages[locale].description}>
   <div class="archive">
     <h1>{title || 'Not found'}</h1>
     {!entries.length && <p>{tag ? 'No published posts use this tag.' : 'No posts have been published yet.'}</p>}

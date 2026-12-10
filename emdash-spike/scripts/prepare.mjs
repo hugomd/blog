@@ -35,7 +35,14 @@ const siteSeed = { version: '1', settings: { timezone: 'Australia/Melbourne', po
   widgetAreas: [{ name: 'footer', label: 'Below content', description: 'Shared across languages. Content, localized menus and recent posts; no sidebar.', widgets: [] }] };
 await writeFile(join(output, 'site-seed.json'), JSON.stringify(siteSeed, null, 2));
 const openring = await readFile(join(root, 'layouts/partials/openring_out.html'), 'utf8');
-await writeFile(join(output, 'blog-shell.json'), JSON.stringify({ languages: config.languages, paginate: config.paginate, footer, footerSpecial, footerScript, openring }));
+const i18n = Object.fromEntries(await Promise.all(Object.keys(config.languages).map(async locale =>
+  [locale, parse(await readFile(join(root, `themes/simple/i18n/${locale}.yaml`), 'utf8'))])));
+// Cloudflare Pages injected this Web Analytics beacon into every Hugo page.
+const analytics = process.env.EMDASH_PRODUCTION === '1'
+  ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "794443e15d524367b1376fe6c72b0d1e"}'></script>` : '';
+await writeFile(join(output, 'blog-shell.json'), JSON.stringify({ languages: config.languages, paginate: config.paginate, footer, footerSpecial, footerScript, openring, i18n, analytics }));
+// Hugo inlines the theme stylesheet; the layout imports this copy as text.
+await copyFile(join(root, 'themes/simple/assets/css/style.css'), join(output, 'blog.css'));
 
 // Deliberately allowlisted public examples; never enumerate the draft directory.
 const examples = ['no-posts-in-2023', 'tailscale-split-dns', 'render-tweets-statically', 'pleroma-shortcode', 'this-blog-is-decentralised.fr', 'now-review-app-post',
@@ -81,8 +88,8 @@ await writeFile(join(output, 'seed.json'), JSON.stringify(deployed
 
 for (const [from, to] of [
   ['assets/js/photos.js', 'spike/photos.js'], ['assets/css/photos.css', 'spike/photos.css'],
-  ['themes/simple/assets/css/style.css', 'spike/blog.css'], ['themes/simple/assets/css/sidenote.css', 'spike/sidenote.css'],
-  ['themes/simple/assets/css/syntax.css', 'spike/syntax.css'],
+  ['themes/simple/assets/css/sidenote.css', 'spike/sidenote.css'], ['themes/simple/assets/css/syntax.css', 'spike/syntax.css'],
+  ['themes/simple/assets/js/quicklink.umd.js', 'js/quicklink.umd.js'],
   ['static/css/extra.css', 'css/extra.css'],
   ['static/img/favicon.png', 'img/favicon.png'],
   ['content/images/avatar.jpg', 'images/avatar.jpg'], ['content/images/avatar@2x.jpg', 'images/avatar@2x.jpg'],
@@ -105,6 +112,7 @@ for (const [key, value] of Object.entries(replacements)) shell = shell.replaceAl
 const icons = [...shell.matchAll(/\{\{ \(resources.Get "([^\"]+)"\).Content \| safeHTML \}\}/g)];
 for (const [token, path] of icons) shell = shell.replace(token, await readFile(join(root, 'assets', path), 'utf8'));
 if (shell.includes('{{')) throw Error('Unconverted gallery template expression');
+shell = shell.replace('</body>', `${analytics}</body>`);
 await writeFile(join(output, 'photos.html'), shell.replaceAll('https://photos.hugo.md/index.json', '/photos/index.json'));
 if (deployed) {
   await rm(join(app, 'public/spike/photos'), { recursive: true, force: true });

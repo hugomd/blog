@@ -9,3 +9,11 @@ export async function archivePage(locale = 'en', tag) {
   const title = tag ? entries.flatMap(post => post.data.terms?.tag || []).find(term => term.slug === tag)?.label : 'Archive';
   return { entries, title };
 }
+
+// Hugo's /tags/ list: each tag dated by its newest post, oldest tag first.
+export async function tagIndex(locale = 'en') {
+  const { entries } = await archivePage(locale);
+  const tags = new Map();
+  for (const post of entries) for (const term of post.data.terms?.tag || []) if (!tags.has(term.slug)) tags.set(term.slug, { ...term, post });
+  return [...tags.values()].reverse();
+}

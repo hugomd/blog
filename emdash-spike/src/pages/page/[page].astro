@@ -1,0 +1,9 @@
+---
+import Home from '../../components/Home.astro';
+import { homePage } from '../../home.mjs';
+// Page one lives at the home URL, as in Hugo; out-of-range pages return there.
+const number = Number(Astro.params.page);
+const page = number > 1 && await homePage(number, 'en');
+if (!page) return Astro.redirect('/');
+---
+<Home {...page} />

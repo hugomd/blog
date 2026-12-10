@@ -1,7 +1,8 @@
 ---
 import Home from '../../components/Home.astro';
-import { homePage } from '../../home.mjs';
-const page = await homePage(Astro.url, 'fr');
-if (!page) return Astro.redirect('/fr/');
+import { homePage, legacyPage } from '../../home.mjs';
+const legacy = legacyPage(Astro.url, '/fr/');
+if (legacy) return Astro.redirect(legacy, 301);
+const page = await homePage(1, 'fr');
 ---
 <Home {...page} locale="fr" />

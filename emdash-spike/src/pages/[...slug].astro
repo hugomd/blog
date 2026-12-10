@@ -21,7 +21,7 @@ Astro.locals.hugo = { sourcePath: imported?.source_key, slug: entry?.data.slug.s
 const date = entry?.data.show_date && publication(entry.data, 'en', (await getSiteSettings()).timezone, imported?.original_published_at);
 const seo = entry && getSeoMeta(entry, { siteUrl: Astro.url.origin, path: `/${entry.data.slug}/`, defaultDescription: entry.data.description || undefined });
 ---
-<Blog title={entry?.data.title ?? 'Not found'} seo={seo}>
+<Blog title={entry?.data.title ?? 'Not found'} seo={seo} type="article" modified={entry?.data.updatedAt}>
   {entry ? <article class="post">
     <h1 class="post-title">{entry.data.title}</h1>
     {date && <div class="post-meta"><time class="post-date" datetime={date.iso}>{date.label}</time></div>}

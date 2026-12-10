@@ -17,7 +17,7 @@ const posts = await Promise.all(entries.map(async post => ({
   ...post, descriptionHTML: post.data.description ? await renderMarkdown(post.data.description, { slug: post.data.slug, locale, untrusted: true }, rendererFetch) : '',
 })));
 ---
-<Blog locale={locale}>
+<Blog locale={locale} description={language.description} prefetch={posts.map(post => `${home}post/${post.data.slug}/`)}>
   <div class="posts">{posts.map(post => <article>
     <h1 class="post-title"><a href={`${home}post/${post.data.slug}/`}>{post.data.title}</a></h1>
     <div class="post-meta"><time class="post-date" datetime={post.date.iso}>{post.date.label}</time></div>
@@ -26,8 +26,8 @@ const posts = await Promise.all(entries.map(async post => ({
     <a href={`${home}post/${post.data.slug}/`}>{language.readMore}</a>
   </article>)}</div>
   <div class="pagination">
-    <span class="button previous">{page > 1 && <a href={page === 2 ? home : `${home}?page=${page - 1}`}>{language.newerPosts}</a>}</span>
-    {hasMore && <span class="button next"><a href={`${home}?page=${page + 1}`}>{language.olderPosts}</a></span>}
+    <span class="button previous">{page > 1 && <a href={page === 2 ? home : `${home}page/${page - 1}/`}><span class="button__text">{language.newerPosts}</span></a>}</span>
+    {hasMore && <span class="button next"><a href={`${home}page/${page + 1}/`}><span class="button__text">{language.olderPosts}</span></a></span>}
   </div>
   {import.meta.env.DEV && <p class="meta"><a href="/_emdash/api/setup/dev-bypass?redirect=/_emdash/admin">Sign in as local demo admin</a>. Development-only; never use real drafts in this demo.</p>}
 </Blog>

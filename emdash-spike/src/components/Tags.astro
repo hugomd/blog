@@ -1,0 +1,23 @@
+---
+import { getSiteSettings } from 'emdash';
+import { getDb } from 'emdash/runtime';
+import Blog from '../layouts/Blog.astro';
+import shell from '../../generated/blog-shell.json';
+import { tagIndex } from '../archive.mjs';
+import { postImports } from '../imports.mjs';
+import { publication } from '../publication.mjs';
+const { locale = 'en' } = Astro.props;
+const tags = await tagIndex(locale);
+const imports = await postImports(await getDb(), tags.map(tag => tag.post));
+const { timezone } = await getSiteSettings();
+const prefix = locale === 'en' ? '' : `/${locale}`;
+---
+<Blog title="Tags" locale={locale} description={shell.languages[locale].description}>
+  <h1>Tags</h1>
+  {tags.map(tag => {
+    const date = publication(tag.post.data, locale, timezone, imports.get(tag.post.data.id)?.original_published_at);
+    // Hugo's list template nests the heading in a paragraph; browsers parse it as this.
+    return <><p></p><h3><a class="title" href={`${prefix}/tags/${tag.slug}/`}>{tag.label}</a></h3>
+      <time class="post-date" datetime={date.iso}>{date.label}</time><p></p></>;
+  })}
+</Blog>

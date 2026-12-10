@@ -4,32 +4,57 @@ import { getMenu } from 'emdash';
 import shell from '../../generated/blog-shell.json';
 import MenuItems from '../components/MenuItems.astro';
 import BlogWidgets from '../components/BlogWidgets.astro';
-const { title, locale = 'en', seo, socialImages = [] } = Astro.props;
+import { localNavigation } from '../navigation.mjs';
+import style from '../../generated/blog.css?raw';
+// The head mirrors the Hugo theme's head partial and its internal Open Graph
+// and Twitter templates: `type` is article for single pages, website for lists.
+const { title, locale = 'en', seo, socialImages = [], description, type = 'website', section, published, modified, prefetch } = Astro.props;
 const language = shell.languages[locale] ?? shell.languages.en;
 const [primary, footer] = await Promise.all(['primary', 'footer'].map(name => getMenu(name, { locale, trailingSlash: 'always' })));
 const fallback = [...language.menu.main].sort((a, b) => a.name.localeCompare(b.name))
   .map(item => ({ label: item.name, url: item.url, children: [] }));
 const menu = (primary?.items ?? fallback).slice(0, language.params.showMenuItems);
 if (env.PUBLIC_INDEXING !== 'true') Astro.response.headers.set('X-Robots-Tag', 'noindex, nofollow');
+const canonical = seo?.canonical ?? new URL(Astro.url.pathname, Astro.url.origin).href;
+const ogTitle = seo?.ogTitle ?? title ?? language.title;
+const summary = seo?.description ?? description;
+const images = [seo?.ogImage, ...socialImages].filter(Boolean);
+// Like Hugo's home page, prefetch the listed posts and the top-level menu.
+const prefetched = prefetch && [...prefetch, ...menu.filter(item => !item.children?.length).map(item => localNavigation(item.url))];
+const fonts = ['newsreader-variable-v2.woff2', 'newsreader-italic-v2.woff2', 'libre-franklin-variable.woff', 'ccsymbols.woff2', 'berkeleymono.woff2'];
 ---
 <!doctype html>
 <html lang={locale}>
   <head>
     <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+    {summary && <meta name="description" content={summary} />}
+    <meta name="robots" content={seo?.robots ?? 'noodp'} />
+    <link rel="canonical" href={canonical} />
     <title>{seo?.title ? `${seo.title} :: ${language.title}` : title ? `${title} :: ${language.title}` : language.title}</title>
+    <style is:inline set:html={style} />
+    {['/spike/syntax.css', '/spike/sidenote.css', '/css/extra.css'].map(href => <>
+      <link rel="preload" href={href} as="style" onload="this.onload=null;this.rel='stylesheet'" />
+      <noscript><link rel="stylesheet" href={href} /></noscript>
+    </>)}
+    {fonts.map(font => <link rel="preload" as="font" href={`/fonts/${font}`} crossorigin />)}
+    {prefetched?.map(href => <link rel="prefetch" href={href} as="document" />)}
     <link rel="icon" href="/favicon.ico" />
+    <meta name="twitter:card" content={images.length ? 'summary_large_image' : 'summary'} />
+    {images[0] && <meta name="twitter:image" content={images[0]} />}
+    <meta name="twitter:title" content={ogTitle} />
+    {summary && <meta name="twitter:description" content={seo?.ogDescription ?? summary} />}
+    <meta property="og:title" content={ogTitle} />
+    {summary && <meta property="og:description" content={seo?.ogDescription ?? summary} />}
+    <meta property="og:type" content={type} />
+    <meta property="og:url" content={canonical} />
+    {(images.length ? images : [new URL('/images/avatar.jpg', Astro.url.origin).href]).map(image => <meta property="og:image" content={image} />)}
+    {section && <meta property="article:section" content={section} />}
+    {published && <meta property="article:published_time" content={published} />}
+    {modified && <meta property="article:modified_time" content={new Date(modified).toISOString()} />}
+    <meta property="og:site_name" content={language.title} />
     <link rel="alternate" type="application/rss+xml" title={language.title} href={`${locale === 'en' ? '' : `/${locale}`}/index.xml`} />
-    {seo && <>
-      {seo.description && <meta name="description" content={seo.description} />}
-      <meta property="og:title" content={seo.ogTitle} />
-      {seo.ogDescription && <meta property="og:description" content={seo.ogDescription} />}
-      {seo.canonical && <><link rel="canonical" href={seo.canonical} /><meta property="og:url" content={seo.canonical} /></>}
-      {[seo.ogImage, ...socialImages].filter(Boolean).map(image => <meta property="og:image" content={image} />)}
-      {seo.robots && <meta name="robots" content={seo.robots} />}
-    </>}
-    <link rel="stylesheet" href="/spike/blog.css" /><link rel="stylesheet" href="/spike/sidenote.css" />
-    <link rel="stylesheet" href="/spike/syntax.css" />
-    <link rel="stylesheet" href="/css/extra.css" />
+    <meta name="theme-color" content="#0071bc" />
+    <meta name="lightning" content="lnurlp:sats@hu.md" />
   </head>
   <body>
     <div class="container">
@@ -42,6 +67,9 @@ if (env.PUBLIC_INDEXING !== 'true') Astro.response.headers.set('X-Robots-Tag', '
       {footer ? <><Fragment set:html={shell.footerSpecial} /><MenuItems items={footer.items} /><Fragment set:html={shell.footerScript} /></> : <Fragment set:html={shell.footer} />}
     </ul></nav></footer>
     </div>
+    <script is:inline src="/js/quicklink.umd.js"></script>
+    <script is:inline>quicklink.listen();</script>
+    <Fragment set:html={shell.analytics} />
   </body>
 </html>
 <style is:global>

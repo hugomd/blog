@@ -76,12 +76,24 @@ for (const post of seed.content.posts) {
 assert.equal((await request('/post/this-blog-is-decentralised/')).status, 404);
 const orderedFixtures = publishedFixtures.sort((a, b) => Date.parse(b.publishedAt) - Date.parse(a.publishedAt) || a.id.localeCompare(b.id));
 for (let page = 1; page <= Math.ceil(orderedFixtures.length / 4); page++) {
-  const html = await (await request(`/?page=${page}`)).text();
+  const html = await (await request(page === 1 ? '/' : `/page/${page}/`)).text();
   const links = [...html.matchAll(/<h1 class="post-title"><a href="([^"]+)"/g)].map(match => match[1]);
   assert.deepEqual(links, orderedFixtures.slice((page - 1) * 4, page * 4).map(post => `/post/${post.slug}/`), 'Pagination follows native publication order');
+  assert.match(html, page === 2 ? /<span class="button previous"><a href="\/">/ : page > 2 ? new RegExp(`<a href="/page/${page - 1}/">`) : /<span class="button previous"><\/span>/);
 }
-assert.equal((await request('/?page=0')).status, 302);
-assert.equal((await request(`/?page=${Math.ceil(orderedFixtures.length / 4) + 1}`)).status, 302);
+for (const [path, location] of [['/?page=2', '/page/2/'], ['/?page=0', '/'], ['/page/1/', '/'], [`/page/${Math.ceil(orderedFixtures.length / 4) + 1}/`, '/']]) {
+  assert.equal(new URL((await request(path)).headers.get('location'), base).pathname, location, path);
+}
+// Hugo's previous/next post links: the newer post on the left, the older on the right.
+const neighbours = await (await request(`/post/${orderedFixtures[1].slug}/`)).text();
+assert.deepEqual([...neighbours.matchAll(/<span class="button (previous|next)"><a href="([^"]+)"/g)].map(m => [m[1], m[2]]),
+  [['previous', `/post/${orderedFixtures[0].slug}/`], ['next', `/post/${orderedFixtures[2].slug}/`]]);
+assert.match(neighbours, /<meta property="og:type" content="article"\s*\/?>/);
+assert.match(neighbours, /<meta property="article:published_time" content="\d{4}-\d\d-\d\dT/);
+const home = await (await request('/')).text();
+for (const tag of [/<meta property="og:type" content="website"/, /<meta name="theme-color" content="#0071bc"/, /<link rel="canonical" href="http:\/\/localhost:4321\/"/,
+  /<meta property="og:image" content="http:\/\/localhost:4321\/images\/avatar\.jpg"/, new RegExp(`<link rel="prefetch" href="/post/${orderedFixtures[0].slug}/" as="document"`),
+  /<link rel="preload" as="font" href="\/fonts\/newsreader-variable-v2\.woff2" crossorigin/, /<script src="\/js\/quicklink\.umd\.js"><\/script>/]) assert.match(home, tag);
 console.log(`PASS: ${seed.content.posts.length} imported posts preserve exact source and English/French routes resolve`);
 
 const textContent = node => node.nodeName === '#text' ? node.value : (node.childNodes || []).map(textContent).join('');
@@ -137,13 +149,17 @@ const frenchHome = await (await request('/fr/')).text();
 assert.match(frenchHome, /lang="fr"/);
 assert.deepEqual([...frenchHome.matchAll(/<h1 class="post-title"><a href="([^"]+)"/g)].map(m => m[1]), ['/fr/post/this-blog-is-decentralised/']);
 assert.match(frenchHome, /Lire la suite/);
-assert.equal((await request('/fr/?page=2')).headers.get('location'), '/fr/');
+assert.equal((await request('/fr/?page=2')).headers.get('location'), '/fr/page/2/');
+assert.equal((await request('/fr/page/2/')).headers.get('location'), '/fr/');
 const archive = await (await request('/archive/')).text();
 assert.deepEqual([...archive.matchAll(/class="archive__post-title"><a href="([^"]+)"/g)].map(m => m[1]), orderedFixtures.map(post => `/post/${post.slug}/`));
 const tagged = await (await request('/tags/tailscale/')).text();
 assert.match(tagged, /href="\/post\/tailscale-split-dns\/"/);
 assert.doesNotMatch(tagged, /href="\/post\/no-posts-in-2023\/"/);
 for (const prefix of ['', '/fr']) assert.equal((await request(`${prefix}/tags/does-not-exist/`)).status, 404);
+const tagIndex = await (await request('/tags/')).text();
+assert.match(tagIndex, /<a class="title" href="\/tags\/tailscale\/">tailscale<\/a>/);
+assert.match(await (await request('/fr/tags/')).text(), /<h1>Tags<\/h1>/);
 for (const slug of ['about', 'now', 'friends', 'reading', 'previously/april-2020', 'previously/may-2021']) {
   const response = await request(`/${slug}/`);
   assert.equal(response.status, 200, slug);
