@@ -28,7 +28,7 @@ export default defineConfig({
   server: { allowedHosts: process.env.SPIKE_HOST ? [process.env.SPIKE_HOST] : [] },
   i18n: { defaultLocale: 'en', locales: ['en', 'fr'] },
   integrations: [react(), iaWriter(), emdash({
-    middleware: { outer: './src/route-cache.mjs' },
+    middleware: { outer: './src/request-middleware.ts' },
     database: d1({ binding: 'DB' }),
     storage: r2({ binding: 'MEDIA' }),
     ...(deployed ? {

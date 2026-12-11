@@ -8,17 +8,24 @@ export async function studioGallery(request, env, shell, script, context) {
   const url = new URL(request.url);
   const catalog = url.pathname === '/photos/index.json';
   const image = /^\/photos\/media\/photos\/[a-f0-9]{32}\/(640|1280|2560)\.jpg$/.test(url.pathname);
-  if ((!catalog && !image) || !['GET', 'HEAD'].includes(request.method)
+  const html = (url.pathname === '/photos/' || /^\/photos\/[a-f0-9]{32}\/$/.test(url.pathname))
+    && !url.search && !request.headers.has('Cookie') && !request.headers.has('Authorization');
+  if ((!catalog && !image && !html) || !['GET', 'HEAD'].includes(request.method)
     || !env.PHOTO_STUDIO_COORDINATOR || !env.ALBUM_SESSION_SECRET)
     return serveGallery(request, env, shell, script);
 
-  // Only published public objects enter this cache. Never cache HTML, likes,
-  // protected albums, sessions, errors or partial video responses.
+  // Only published public content enters this cache. HTML is anonymous and
+  // query-free; likes, protected albums, errors and partial videos stay uncached.
   url.search = '';
   const key = new Request(url), cache = globalThis.caches?.default;
   let response;
   try { response = await cache?.match(key); }
   catch (error) { console.warn('Public photo cache read failed', error); }
+  // Bound HTML staleness even if an edge cache rewrites its freshness headers.
+  if (html && response && !(Number(response.headers.get('X-Photo-HTML-Expires')) > Date.now())) {
+    await response.body?.cancel();
+    response = undefined;
+  }
   const hit = !!response;
   if (!response) {
     response = await serveGallery(new Request(request, { method: 'GET' }), env, shell, script);
@@ -27,6 +34,7 @@ export async function studioGallery(request, env, shell, script, context) {
       // Library publication rejects changed bytes at an existing photo ID.
       // Public copies can remain cached after archive/delete, as on production.
       response.headers.set('Cache-Control', image ? 'public, max-age=31536000, immutable' : 'public, max-age=30, must-revalidate');
+      if (html) response.headers.set('X-Photo-HTML-Expires', String(Date.now() + 30_000));
       if (catalog) {
         const body = await response.text();
         const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(body));
@@ -41,6 +49,13 @@ export async function studioGallery(request, env, shell, script, context) {
     }
   }
   const headers = new Headers(response.headers);
+  if (html) {
+    // One short-lived Worker cache only; browsers and outer CDN caches must not
+    // extend it. Keep the same private/error response policy as the gateway.
+    headers.set('Cache-Control', 'no-store');
+    headers.set('CDN-Cache-Control', 'no-store');
+    headers.delete('X-Photo-HTML-Expires');
+  }
   headers.set('X-Photo-Cache', hit ? 'HIT' : 'MISS');
   const etag = headers.get('ETag');
   const unchanged = response.status === 200 && etag && request.headers.get('If-None-Match')?.split(',')

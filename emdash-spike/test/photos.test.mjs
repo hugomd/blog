@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto';
 import { build } from 'esbuild';
 import { Miniflare, convertV4MiniflareOptions } from 'miniflare';
 import { fileURLToPath } from 'node:url';
+import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import assets from '../generated/assets.json' with { type: 'json' };
 
@@ -115,7 +116,7 @@ for (const origin of ['https://beta.hugo.md', 'https://hugo.md']) test(`Studio g
   for (const photo of f.catalog.photos) for (const field of ['src', 'thumbnail'])
     photo[field] = photo[field].replace('https://photos.example', 'https://beta.hugo.md/studio-photos/media');
   for (const photo of f.catalog.photos) Object.assign(photo, { uploadedAt: '2026-12-01T00:00:00Z', capturedDate: '2022-01-01', tags: [], exif: {} });
-  f.catalog.photos[1].caption = '/photos/ is a caption, not a route';
+  f.catalog.photos[1].caption = '/photos/ is a caption, not a route: https://hugo.md/photos/ </script>';
   f.catalog.protectedRelease = release;
   const protectedCatalog = { version: 1, photos: f.catalog.photos, albums: [{ id: albumID, title: 'Private', slug: 'private', description: '',
     coverId: imageID, photoIds: [imageID], published: true, access: 'link', accessVersion: 'f'.repeat(32), linkHash: createHash('sha256').update(key).digest('hex') }] };
@@ -149,6 +150,9 @@ for (const origin of ['https://beta.hugo.md', 'https://hugo.md']) test(`Studio g
     const publicCatalog = await (await call('index.json')).json();
     assert.equal(publicCatalog.photos[1].caption, f.catalog.photos[1].caption);
     assert.equal(publicCatalog.photos[1].src, `${origin}${base}/media/photos/${imageID}/2560.jpg`);
+    const embedded = JSON.parse(/<script id="photo-catalog" type="application\/json">([\s\S]*?)<\/script>/.exec(html)[1]);
+    assert.deepEqual(embedded, { version: 1, photos: publicCatalog.photos, albums: publicCatalog.albums });
+    assert.doesNotMatch(html, /<link\b[^>]*\bas=["']?fetch/);
     assert.equal((await call(imageID)).headers.get('location'), `${origin}${base}/${imageID}/`);
     assert.ok((await (await call(`${imageID}/`)).text()).includes(`rel="canonical" href="${origin}${base}/${imageID}/"`));
     const legacyScript = await call('gallery.js');
@@ -184,7 +188,9 @@ for (const origin of ['https://beta.hugo.md', 'https://hugo.md']) test(`Studio g
     assert.ok(response.headers.get('set-cookie').includes(`Path=${base}/private/${albumID}/`));
     const headers = { Cookie: response.headers.get('set-cookie').split(';')[0] };
     const privatePage = await call(`private/${albumID}/`, { headers });
-    assert.ok((await privatePage.text()).includes(`src="${assets[`${base}/gallery.js`]}"`));
+    const privateHTML = await privatePage.text();
+    assert.ok(privateHTML.includes(`src="${assets[`${base}/gallery.js`]}"`));
+    assert.doesNotMatch(privateHTML, /id="photo-catalog"/);
     const catalog = await (await call(`private/${albumID}/catalog`, { headers })).json();
     assert.equal(catalog.photos[0].thumbnail, `${base}/private/${albumID}/media/${imageID}/640.jpg`);
     const privateImage = await call(`private/${albumID}/media/${imageID}/640.jpg`, { headers });
@@ -196,25 +202,42 @@ for (const origin of ['https://beta.hugo.md', 'https://hugo.md']) test(`Studio g
   } finally { f.close(); }
 });
 
-test('public delivery caches immutable images and revalidates changing catalogs in the Workers runtime', { timeout: 60_000 }, async t => {
+test('public delivery caches immutable images and briefly caches public HTML and catalogs in the Workers runtime', { timeout: 60_000 }, async t => {
   const script = (await build({ stdin: { resolveDir: fileURLToPath(new URL('..', import.meta.url)), contents: `
     import { studioGallery } from './src/photos/studio-gallery.mjs';
     import { delivery } from './photo-studio-backend/coordinator/delivery.mjs';
     export default { fetch(request, env) {
       return studioGallery(request, { ...env, ALBUM_SESSION_SECRET: 'test-only-secret',
         PHOTO_STUDIO_COORDINATOR: { fetch: (url, init) => delivery(new Request(url, init), env) }
-      }, '', '');
+      }, ${JSON.stringify(shell.replace('Gallery', '<p id="status"></p><div id="stream" aria-busy="true"></div>'))}, '');
     } };
   ` }, bundle: true, write: false, platform: 'neutral', format: 'esm', external: ['node:*'] })).outputFiles[0].text;
   const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script,
     compatibilityDate: '2026-12-07', compatibilityFlags: ['nodejs_compat'], r2Buckets: ['PUBLIC_DELIVERY', 'PROTECTED_DELIVERY'] }));
   t.after(() => mf.dispose());
   const bucket = await mf.getR2Bucket('PUBLIC_DELIVERY');
-  const catalog = { version: 1, photos: [{ id: imageID, src: `${origin}/photos/media/photos/${imageID}/2560.jpg` }], albums: [] };
+  const catalog = { version: 1, photos: [{ id: imageID, width: 1200, height: 800, alt: 'Before publication change', src: `${origin}/photos/media/photos/${imageID}/2560.jpg` }], albums: [] };
   await bucket.put('index.json', JSON.stringify(catalog));
   const key = `photos/${imageID}/640.jpg`, bytes = new Uint8Array([0, 17, 128, 255]);
   await bucket.put(key, bytes);
   const call = (path, init) => mf.dispatchFetch(`${origin}${path}`, init);
+  const pageHead = await call('/photos/', { method: 'HEAD' });
+  assert.equal(pageHead.status, 200);
+  assert.equal(pageHead.headers.get('x-photo-cache'), 'MISS');
+  assert.equal(await pageHead.text(), '');
+  const page = await call('/photos/'), pageBody = await page.text();
+  assert.equal(page.headers.get('x-photo-cache'), 'HIT');
+  assert.equal(page.headers.get('cache-control'), 'no-store', 'Only the Worker cache can retain HTML');
+  assert.equal(page.headers.get('cdn-cache-control'), 'no-store');
+  assert.equal(page.headers.get('x-photo-html-expires'), null);
+  assert.match(pageBody, /data-photo="0"/);
+  assert.match(pageBody, /Before publication change/);
+  assert.equal((await call(`/photos/${imageID}/`)).headers.get('x-photo-cache'), 'MISS');
+  assert.equal((await call(`/photos/${imageID}/`)).headers.get('x-photo-cache'), 'HIT');
+  assert.equal((await call(`/photos/${videoID}/`)).status, 404);
+  assert.equal((await call('/photos/?photo=' + imageID, { redirect: 'manual' })).status, 308, 'Query redirects must not hit cached HTML');
+  assert.equal((await call('/photos/', { method: 'POST' })).status, 405);
+  assert.equal((await call(`/photos/private/${albumID}/`, { redirect: 'manual' })).headers.get('x-photo-cache'), null);
   let tag;
   {
     const base = '/photos';
@@ -259,9 +282,87 @@ test('public delivery caches immutable images and revalidates changing catalogs 
   catalog.photos = [];
   await bucket.put('index.json', JSON.stringify(catalog));
   assert.equal((await call('/photos/index.json', { headers: { 'If-None-Match': tag } })).status, 304);
+  assert.equal(await (await call('/photos/')).text(), pageBody, 'Public HTML remains cached within its short TTL');
+  for (const [path, headers] of [['/photos/?refresh=1', {}], ['/photos/', { Cookie: 'astro-session=test' }], ['/photos/', { Authorization: 'Bearer test' }]]) {
+    const uncached = await call(path, { headers });
+    assert.equal(uncached.headers.get('x-photo-cache'), null);
+    assert.match(await uncached.text(), /No photographs published yet/);
+  }
+  catalog.photos = [{ id: videoID, width: 800, height: 1200, src: `${origin}/photos/media/photos/${videoID}/2560.jpg` }];
+  await bucket.put('index.json', JSON.stringify(catalog));
+  assert.equal((await call(`/photos/${videoID}/`)).status, 200, 'A missing page must not hide a later publication');
+  catalog.photos = [];
+  await bucket.put('index.json', JSON.stringify(catalog));
   await delay(31_000);
   const refreshed = await call('/photos/index.json', { headers: { 'If-None-Match': tag } });
   assert.equal(refreshed.status, 200, 'expired catalog must expose the publication change');
   assert.notEqual(refreshed.headers.get('etag'), tag);
   assert.deepEqual((await refreshed.json()).photos, []);
+  const refreshedPage = await call('/photos/');
+  assert.equal(refreshedPage.headers.get('x-photo-cache'), 'MISS');
+  assert.match(await refreshedPage.text(), /No photographs published yet/);
+  assert.equal((await call(`/photos/${imageID}/`)).status, 404, 'Expired photo HTML must stop exposing an unpublished photo');
+});
+
+test('public photo requests work without CMS initialization; private and admin routes still require it', async t => {
+  const script = (await build({ stdin: { resolveDir: fileURLToPath(new URL('..', import.meta.url)), contents: `
+    import { onRequest } from './src/request-middleware.ts';
+    import routeCache from './src/route-cache.mjs';
+    import { AstroCache, applyCacheHeaders } from './node_modules/astro/dist/core/cache/runtime/cache.js';
+    export default { async fetch(request, env, cfContext) {
+      const url = new URL(request.url), cache = new AstroCache(routeCache());
+      const response = await onRequest({ request, url, cache, locals: { cfContext },
+        params: { path: url.pathname.slice('/photos/'.length) }
+      }, () => new Response('CMS unavailable', { status: 503 }));
+      applyCacheHeaders(cache, response, request);
+      return response;
+    } };
+  ` }, bundle: true, write: false, platform: 'neutral', format: 'esm',
+  external: ['node:*', 'cloudflare:workers'],
+  define: { 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true' },
+  plugins: [{ name: 'raw-assets', setup(build) {
+    build.onResolve({ filter: /\?raw$/ }, args => ({ path: resolve(args.resolveDir, args.path.slice(0, -4)), namespace: 'raw' }));
+    build.onLoad({ filter: /.*/, namespace: 'raw' }, async args => ({ contents: `export default ${JSON.stringify(await readFile(args.path, 'utf8'))}` }));
+  } }] })).outputFiles[0].text;
+  const catalog = { version: 1, photos: [{ id: imageID, alt: 'Published photograph',
+    src: `${origin}/photos/media/photos/${imageID}/2560.jpg` }], albums: [] };
+  const mf = new Miniflare(convertV4MiniflareOptions({ modules: true, script,
+    compatibilityDate: '2026-12-07', compatibilityFlags: ['nodejs_compat'],
+    bindings: { ALBUM_SESSION_SECRET: 'test-only-secret' },
+    serviceBindings: { PHOTO_STUDIO_COORDINATOR: request => {
+      const path = new URL(request.url).pathname;
+      if (path === '/delivery/public/index.json') return new Response(JSON.stringify(catalog));
+      if (path === `/delivery/public/photos/${imageID}/640.jpg`) return new Response('image bytes', {
+        headers: { 'X-Photo-Size': '11', 'X-Photo-ETag': 'image-tag' },
+      });
+      return new Response(null, { status: 404 });
+    } },
+  }));
+  t.after(() => mf.dispose());
+  const call = (path, options) => mf.dispatchFetch(`${origin}${path}`, { redirect: 'manual', ...options });
+  for (const headers of [{}, { Cookie: 'astro-session=unrecognized' }]) {
+    const page = await call('/photos/', { headers });
+    assert.equal(page.status, 200);
+    assert.match(await page.text(), /Published photograph/);
+    assert.equal(page.headers.get('Cache-Control'), 'no-store');
+    assert.equal(page.headers.get('Cloudflare-CDN-Cache-Control'), 'no-store');
+    assert.equal(page.headers.get('X-Frame-Options'), 'SAMEORIGIN');
+    assert.equal(page.headers.get('X-Content-Type-Options'), 'nosniff');
+    assert.equal(page.headers.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
+    assert.match(page.headers.get('Permissions-Policy'), /camera=\(\)/);
+  }
+  assert.deepEqual(await (await call('/photos/index.json')).json(), catalog);
+  assert.equal(await (await call(`/photos/media/photos/${imageID}/640.jpg`)).text(), 'image bytes');
+  assert.equal((await call(`/photos/${imageID}/`)).status, 200);
+  assert.equal((await call(`/photos/${videoID}/`)).status, 404);
+  assert.equal((await call('/photos')).status, 308);
+  assert.equal(await (await call('/photos/', { method: 'HEAD' })).text(), '');
+  assert.equal((await call('/photos/', { method: 'POST' })).status, 405);
+  assert.equal((await call(`/photos/likes/${imageID}`, { method: 'POST', headers: { Origin: 'https://other.example' } })).status, 403);
+  for (const path of ['/', '/photostream/', '/studio-photos/', '/_emdash/admin/', '/_emdash/api/plugins/photo-studio/',
+    `/photos/private/${albumID}/`, `/photos/private/${albumID}/catalog`, `/photos/private/${albumID}/media/${imageID}/640.jpg`]) {
+    const response = await call(path);
+    assert.equal(response.status, 503, path);
+    assert.equal(await response.text(), 'CMS unavailable', path);
+  }
 });

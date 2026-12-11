@@ -48,8 +48,9 @@
     <button id="retry" class="control retry" hidden>Try again</button>
     <div class="stream list skeleton" id="skeleton" aria-hidden="true"><span class="photo"></span><span class="photo"></span><span class="photo"></span><span class="photo"></span><span class="photo"></span><span class="photo"></span></div>
     <div class="stream list" id="stream" aria-label="Photostream" aria-busy="true"></div>
+    <script>{{ (resources.Get "js/photo-grid.js").Content | safeJS }}</script>
     <div class="albums" id="albums" aria-label="Albums" aria-busy="true" hidden></div>
-    <noscript><style>#skeleton{display:none}</style><p class="status">Enable JavaScript to load the published photographs and albums.</p></noscript>
+    <noscript><style>#skeleton{display:none}#stream{grid-auto-rows:auto}#stream img{opacity:1}</style><p class="status">Enable JavaScript to load the published photographs and albums.</p></noscript>
   </main>
   <nav class="floating-nav" aria-label="Gallery navigation">
     <a class="control" href="{{ "/" | relURL }}">← Back to blog</a>

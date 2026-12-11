@@ -6,6 +6,7 @@ const A = 'a'.repeat(32), B = 'b'.repeat(32);
 const image = id => `https://photos.example/photos/${id}/2560.jpg`;
 const poster = id => `https://photos.example/photos/${id}/640.jpg`;
 const shell = '<html><head><title>Photostream :: Hugo’s Blog</title><meta name=description content="Generic"><meta property="og:image" content="avatar.jpg"><meta name=twitter:card content=summary><link rel=canonical href=https://hugo.md/photos/><link rel=stylesheet href=../css/photos.css></head><body>Gallery</body></html>';
+const embeddedCatalog = html => JSON.parse(/<script id="photo-catalog" type="application\/json">([\s\S]*?)<\/script>/.exec(html)[1]);
 function fixture() {
   const catalog = { version: 1, photos: [
     { id: A, published: true, alt: 'A city & its people', caption: 'Evening light.', src: image(A), thumbnail: poster(A) },
@@ -48,7 +49,9 @@ test('photostream previews the first four published items in manifest order, wit
   assert.match(html, /<meta name=description content="Generic">/);
   assert.match(html, /<link rel=canonical href=https:\/\/hugo.md\/photos\/>/);
   assert.match(html, /<body>Gallery<\/body>/);
-  assert.doesNotMatch(html, /avatar|private.example|video.mp4/);
+  assert.doesNotMatch(html, /avatar|private.example/);
+  assert.doesNotMatch(html.match(/<meta\b[^>]*>/g).join(''), /video.mp4/);
+  assert.deepEqual(embeddedCatalog(html).photos.map(photo => photo.id), [A, B, C, D, E]);
   assert.equal(await (await f.call('/photos/', { method: 'HEAD' })).text(), '');
   assert.equal((await f.call('/photos/', { method: 'POST' })).status, 405);
   f.catalog.photos = f.catalog.photos.filter(photo => photo.id !== A);
@@ -56,6 +59,56 @@ test('photostream previews the first four published items in manifest order, wit
   assert.deepEqual([...refreshed.matchAll(/property="og:image" content="([^"]+)"/g)].map(match => match[1]),
     [poster(B), image(C), image(D), image(E)]);
   assert.ok(refreshed.includes(`name="twitter:image" content="${poster(B)}"`));
+  assert.deepEqual(embeddedCatalog(refreshed).photos.map(photo => photo.id), [B, C, D, E]);
+});
+
+test('public HTML embeds the current catalog safely and replaces only the redundant fetch preload', async () => {
+  const f = fixture();
+  f.catalog.photos[0].caption = '</script><script>globalThis.injected = true</script> <!-- <b> & $& https://hugo.md/photos/';
+  f.catalog.albums = [{ slug: 'curated', title: 'City & people', photoIds: [B, A] }];
+  f.catalog.protectedRelease = 'not-needed-by-public-browser';
+  for (const preload of [
+    '<link rel="preload" href="https://photos.example/index.json" as="fetch" crossorigin>',
+    "<link as='fetch' href='/photos/index.json' rel='preload' crossorigin>",
+    '<link rel=preload href=/photos/index.json as=fetch crossorigin>',
+  ]) {
+    const font = '<link rel=preload href=/font.woff2 as=font crossorigin>';
+    f.env.ASSETS.fetch = async () => new Response(shell.replace('</head>', `${preload}${font}</head>`), { headers: { 'Content-Type': 'text/html' } });
+    for (const path of ['/photos/', `/photos/${A}/`]) {
+      const html = await (await f.call(path)).text();
+      assert.deepEqual(embeddedCatalog(html), { version: 1, photos: f.catalog.photos, albums: f.catalog.albums });
+      assert.equal((html.match(/<script\b/g) || []).length, 1);
+      assert.doesNotMatch(html, /<script>globalThis|<!--|not-needed-by-public-browser/);
+      assert.ok(!html.includes(preload));
+      assert.ok(html.includes(font));
+    }
+  }
+});
+
+test('public HTML renders published tiles in order with responsive images, video posters and escaped attributes', async () => {
+  const f = fixture();
+  const C = 'c'.repeat(32), D = 'd'.repeat(32);
+  f.catalog.photos.push(...[C, D].map(id => ({ id, src: image(id), thumbnail: poster(id), alt: id })));
+  f.catalog.photos.unshift({ id: 'e'.repeat(32), published: false, src: 'https://private.example/original.jpg' });
+  f.catalog.photos[1].alt = 'City " onload="bad() < &';
+  f.catalog.photos[2].duration = 65;
+  for (const photo of f.catalog.photos) Object.assign(photo, { width: 1200, height: 800 });
+  f.env.ASSETS.fetch = async () => new Response(shell.replace('Gallery', '<p id="status" class="status loading">Loading photographs…</p><div class="stream list" id="stream" aria-busy="true"></div>'), { headers: { 'Content-Type': 'text/html' } });
+  const html = await (await f.call('/photos/')).text();
+  const grid = /<div[^>]*id="stream"[^>]*>([\s\S]*?)<\/div>/.exec(html)[1];
+  assert.deepEqual([...grid.matchAll(/href="\/photos\/([a-f0-9]{32})\/"/g)].map(match => match[1]), [A, B, C, D]);
+  assert.equal((grid.match(/loading="eager" fetchpriority="high"/g) || []).length, 3);
+  assert.equal((grid.match(/loading="lazy"/g) || []).length, 1);
+  assert.equal((grid.match(/srcset=/g) || []).length, 3, 'Video tiles use only their JPEG poster');
+  assert.ok(grid.includes(`${poster(A)} 640w, ${poster(A).replace('640.jpg', '1280.jpg')} 1280w, ${image(A)} 2560w`));
+  assert.match(grid, /alt="City &quot; onload=&quot;bad\(\) &lt; &amp;"/);
+  assert.match(grid, /width="1200" height="800"/);
+  assert.match(grid, /▶ 1:05/);
+  assert.doesNotMatch(grid, /private.example|video.mp4/);
+  f.catalog.photos = [];
+  const empty = await (await f.call('/photos/')).text();
+  assert.doesNotMatch(empty, /data-photo="/);
+  assert.match(empty, /No photographs published yet/);
 });
 
 test('small and empty photostreams never fall back to an avatar or unpublished media', async () => {
@@ -66,6 +119,7 @@ test('small and empty photostreams never fall back to an avatar or unpublished m
   const empty = await (await f.call('/photos/')).text();
   assert.doesNotMatch(empty, /avatar|og:image|twitter:image/);
   assert.match(empty, /name="twitter:card" content="summary"/);
+  assert.deepEqual(embeddedCatalog(empty), { version: 1, photos: [], albums: [] });
   f.catalog.photos = [{ id: A, src: `https://photos.example/originals/${A}.jpg` }];
   assert.equal((await f.call('/photos/')).status, 503);
   f.env.PUBLIC_PHOTOS.get = async () => null;
@@ -122,7 +176,8 @@ test('videos preview the public JPEG poster, not the MP4', async () => {
   assert.ok(html.includes(`property="og:image" content="${poster(B)}"`));
   assert.ok(html.includes(`name="twitter:image" content="${poster(B)}"`));
   assert.match(html, /property="og:description" content="City in motion"/);
-  assert.doesNotMatch(html, /video.mp4/);
+  assert.doesNotMatch(html.match(/<meta\b[^>]*>/g).join(''), /video.mp4/);
+  assert.equal(embeddedCatalog(html).photos[1].src, `https://photos.example/photos/${B}/video.mp4`);
 });
 
 test('unpublished, removed, invalid and protected media cannot acquire public previews or cached metadata', async () => {

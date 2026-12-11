@@ -116,8 +116,11 @@ const replacements = { '.Title': 'Photostream', '.Site.Title': 'Hugo’s Blog', 
   '$font.RelPermalink': assets['/fonts/newsreader-variable-v2.woff2'], '$style.RelPermalink': assets['/spike/photos.css'], '$script.RelPermalink': assets['/spike/photos.js'],
   '.Params.photoAlbum': '', '"/" | relURL': '/', '"photos/" | relURL': '/photos/' };
 for (const [key, value] of Object.entries(replacements)) shell = shell.replaceAll(`{{ ${key} }}`, value);
-const icons = [...shell.matchAll(/\{\{ \(resources.Get "([^\"]+)"\).Content \| safeHTML \}\}/g)];
-for (const [token, path] of icons) shell = shell.replace(token, await readFile(join(root, 'assets', path), 'utf8'));
+const inlineAssets = [...shell.matchAll(/\{\{ \(resources.Get "([^\"]+)"\).Content \| safe(?:HTML|JS) \}\}/g)];
+for (const [token, path] of inlineAssets) {
+  const content = await readFile(join(root, 'assets', path), 'utf8');
+  shell = shell.replace(token, () => content);
+}
 if (shell.includes('{{')) throw Error('Unconverted gallery template expression');
 shell = shell.replace('</body>', `${analytics}</body>`);
 await writeFile(join(output, 'photos.html'), shell.replaceAll('https://photos.hugo.md/index.json', '/photos/index.json'));

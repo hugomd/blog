@@ -23,6 +23,25 @@ function failure(request, status) {
   });
 }
 
+function embedCatalog(html, photos, albums, mediaURL) {
+  const tiles = photos.map((photo, index) => {
+    const video = photo.kind === 'video', image = previewImage(photo, mediaURL);
+    const thumbnail = video ? image : image.replace(/\/2560\.jpg$/, '/640.jpg');
+    const seconds = Math.max(0, Math.floor(Number(photo.duration) || 0));
+    const duration = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    return `<a class="photo" href="/photos/${escape(photo.id)}/" style="--ratio:${photo.width / photo.height}" aria-label="${video ? 'Play video' : 'Open'} ${escape(photo.alt || '')}${video ? `, ${duration}` : ''}" data-photo="${index}"><img src="${escape(thumbnail)}" ${video ? '' : `srcset="${escape(thumbnail)} 640w, ${escape(thumbnail.replace(/\/640\.jpg$/, '/1280.jpg'))} 1280w, ${escape(image)} 2560w" sizes="(max-width:700px) 100vw, (max-width:900px) 50vw, 33vw"`} width="${escape(photo.width)}" height="${escape(photo.height)}" alt="${escape(photo.alt || '')}" ${index < 3 ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'}>${video ? `<span class="video-badge" aria-hidden="true">▶ ${duration}</span>` : ''}</a>`;
+  }).join('');
+  html = html.replace(/(<div\b[^>]*\bid=["']?stream\b[^>]*)(>\s*<\/div>)/i, (_, tag) => `${tag.replace(/aria-busy=["']?true["']?/, 'aria-busy="false"')} data-rendered="stream">${tiles}</div>`)
+    .replace(/(<div\b[^>]*\bid=["']?skeleton\b[^>]*)(>)/i, '$1 hidden$2')
+    .replace(/<p\b[^>]*\bid=["']?status\b[^>]*>[\s\S]*?<\/p>/i, () => `<p id="status" class="status" role="status"${photos.length ? ' hidden' : ''}>${photos.length ? '' : 'No photographs published yet. Check back soon.'}</p>`)
+    .replace('Enable JavaScript to load the published photographs and albums.', 'Enable JavaScript for albums and full-screen viewing.');
+  // Inert HTML data, with slash escapes so legacy HTML URL rewrites cannot
+  // change captions or other strings inside the catalog.
+  const data = JSON.stringify({ version: 1, photos, albums }).replace(/</g, '\\u003c').replace(/\//g, '\\/');
+  return html.replace(/<link\b(?=[^>]*\brel=["']?preload\b)(?=[^>]*\bas=["']?fetch\b)[^>]*>/gi, '')
+    .replace(/<\/head>/i, () => `<script id="photo-catalog" type="application/json">${data}</script></head>`);
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
   const url = new URL(request.url);
@@ -59,7 +78,7 @@ export async function onRequest(context) {
       html = html.replace(/<meta\b[^>]*\b(?:name|property)=(?:"(?:og:image[^" ]*|twitter:image[^" ]*|twitter:card)"|'(?:og:image[^' ]*|twitter:image[^' ]*|twitter:card)'|(?:og:image[^\s>]*|twitter:image[^\s>]*|twitter:card))[^>]*>/gi, '')
         .replace(/<\/head>/i, () => previews.map(({ image, alt }) => `<meta property="og:image" content="${escape(image)}"><meta property="og:image:alt" content="${escape(alt)}">`).join('')
           + (previews.length ? `<meta name="twitter:card" content="summary_large_image"><meta name="twitter:image" content="${escape(previews[0].image)}"><meta name="twitter:image:alt" content="${escape(previews[0].alt)}">` : '<meta name="twitter:card" content="summary">') + '</head>');
-      return new Response(request.method === 'HEAD' ? null : html, { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } });
+      return new Response(request.method === 'HEAD' ? null : embedCatalog(html, photos, catalog.albums, env.PUBLIC_PHOTO_MEDIA_URL), { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } });
     }
     const photo = photos.find(photo => photo.id === id);
     if (!photo) return failure(request, 404);
@@ -90,7 +109,7 @@ export async function onRequest(context) {
       .replace(/<link\b[^>]*\brel=(?:"canonical"|'canonical'|canonical)[^>]*>/gi, '')
       .replace(/<head\b[^>]*>/i, '$&<base href="/photos/">')
       .replace(/<\/head>/i, () => `<title>${escape(title)}</title><link rel="canonical" href="${canonical}">${Object.entries(metadata).map(([name, value]) => `<meta ${name.startsWith('og:') ? 'property' : 'name'}="${name}" content="${escape(value)}">`).join('')}</head>`);
-    return new Response(request.method === 'HEAD' ? null : html, { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } });
+    return new Response(request.method === 'HEAD' ? null : embedCatalog(html, photos, catalog.albums, env.PUBLIC_PHOTO_MEDIA_URL), { headers: { ...headers, 'Content-Type': 'text/html; charset=utf-8' } });
   } catch {
     return failure(request, 503);
   }

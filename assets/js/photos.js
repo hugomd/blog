@@ -87,12 +87,6 @@ const placeholders = new IntersectionObserver(entries => {
     if (isIntersecting && target.isConnected && !stream.hidden) placeholder(Number(target.dataset.photo));
   }
 }, { rootMargin: '100% 0px' });
-function revealImages(container) {
-  for (const image of container.querySelectorAll('img')) {
-    if (image.complete && image.naturalWidth) image.classList.add('loaded');
-    else image.addEventListener('load', () => image.classList.add('loaded'), { once: true });
-  }
-}
 function releaseMedia() {
   if (zoom instanceof HTMLVideoElement) {
     zoom.pause(); zoom.removeAttribute('src'); zoom.removeAttribute('poster'); zoom.load();
@@ -168,15 +162,22 @@ async function load() {
   stream.setAttribute('aria-busy', 'true');
   $('#albums').setAttribute('aria-busy', 'true');
   try {
-    const response = await fetch(privatePath ? `${privatePath}catalog` : document.body.dataset.manifest, { cache: privatePath ? 'no-store' : 'no-cache', credentials: 'same-origin', signal: request.signal });
-    if (request.signal.aborted) return;
-    if (privatePath && response.status === 401) { showUnlock(); return; }
-    if (privatePath && response.status === 404) { message('This album isn’t available.'); return; }
     let catalog;
-    if (response.status === 404) catalog = { version: 1, photos: [], albums: [] };
-    else {
-      if (!response.ok) throw new Error('Manifest unavailable');
-      catalog = await response.json();
+    const embedded = !privatePath && $('#photo-catalog');
+    if (embedded) {
+      // Consume only once: retries must read the latest catalog from the server.
+      embedded.remove();
+      catalog = JSON.parse(embedded.textContent);
+    } else {
+      const response = await fetch(privatePath ? `${privatePath}catalog` : document.body.dataset.manifest, { cache: privatePath ? 'no-store' : 'no-cache', credentials: 'same-origin', signal: request.signal });
+      if (request.signal.aborted) return;
+      if (privatePath && response.status === 401) { showUnlock(); return; }
+      if (privatePath && response.status === 404) { message('This album isn’t available.'); return; }
+      if (response.status === 404) catalog = { version: 1, photos: [], albums: [] };
+      else {
+        if (!response.ok) throw new Error('Manifest unavailable');
+        catalog = await response.json();
+      }
     }
     if (request.signal.aborted) return;
     if (catalog.version !== 1 || !Array.isArray(catalog.photos) || !Array.isArray(catalog.albums)) throw new Error('Unsupported manifest');
@@ -186,6 +187,7 @@ async function load() {
   } catch {
     if (request.signal.aborted) return;
     state.catalog = null;
+    delete stream.dataset.rendered;
     stream.innerHTML = ''; $('#albums').innerHTML = '';
     $('#status').textContent = 'The photographs couldn’t be loaded. Please try again.';
     $('#retry').hidden = false;
@@ -222,6 +224,8 @@ function render() {
   $('#skeleton').classList.toggle('list', !isAlbums && !isAlbum);
   $('#count').hidden = !isAlbum;
   if (!state.catalog) return;
+  const reuse = !privatePath && !isAlbum && !isAlbums && stream.dataset.rendered === 'stream';
+  delete stream.dataset.rendered;
   state.route = route;
   const photos = state.catalog.photos.filter(p => p.published !== false && !p.archived && !p.archiving && !p.deleting && (p.kind === undefined || p.kind === 'image' || isVideo(p)));
   const byID = new Map(photos.map(p => [p.id, p]));
@@ -249,7 +253,7 @@ function render() {
       const cover = byID.get(a.coverId) || byID.get(members[0]);
       return `<a class="album" href="${escape(albumURL(a.slug))}"><div class="photo" style="background-image:${cover ? blurhashBackground(cover) : 'none'}">${cover ? `<img src="${escape(cover.thumbnail)}" width="${cover.width}" height="${cover.height}" alt="${escape(cover.alt)}" loading="lazy">${videoBadge(cover)}` : '<span class="album-placeholder" aria-hidden="true">◧</span>'}</div><h2>${escape(a.title)}</h2><p>${members.length} item${members.length === 1 ? '' : 's'}</p></a>`;
     }).join('');
-    revealImages($('#albums'));
+    window.revealPhotoImages($('#albums'));
     if (!state.catalog.albums.length) message('No albums published yet.');
     return;
   }
@@ -257,26 +261,18 @@ function render() {
   // standalone photos, in the manifest's newest-first order.
   state.photos = isAlbum ? (album?.photoIds || []).map(id => byID.get(id)).filter(Boolean) : photos;
   stream.setAttribute('aria-label', isAlbum ? `${album?.title || 'Album'} photographs` : 'Photostream');
-  stream.innerHTML = state.photos.map((p, i) => `<a class="photo" href="${escape(photoURL(p.id))}" style="--ratio:${p.width / p.height}" aria-label="${isVideo(p) ? 'Play video' : 'Open'} ${escape(p.alt)}${isVideo(p) ? `, ${videoDuration(p.duration)}` : ''}" data-photo="${i}"><img src="${escape(p.thumbnail)}" ${isAlbum || isVideo(p) ? '' : `srcset="${escape(p.thumbnail)} 640w, ${escape(p.thumbnail.replace(/\/640\.jpg$/, '/1280.jpg'))} 1280w, ${escape(p.src)} 2560w" sizes="(max-width:700px) 100vw, (max-width:900px) 50vw, 33vw"`} width="${p.width}" height="${p.height}" alt="${escape(p.alt)}" ${i < (isAlbum ? 4 : 3) ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'}>${videoBadge(p)}</a>`).join('');
-  for (const tile of stream.children) placeholders.observe(tile);
-  revealImages(stream);
-  layoutPhotos();
+  // Keep the images the HTML parser has already started loading. Hash-based
+  // albums still render their curated order, and retries use fresh catalog data.
+  if (!reuse) stream.innerHTML = state.photos.map((p, i) => `<a class="photo" href="${escape(photoURL(p.id))}" style="--ratio:${p.width / p.height}" aria-label="${isVideo(p) ? 'Play video' : 'Open'} ${escape(p.alt)}${isVideo(p) ? `, ${videoDuration(p.duration)}` : ''}" data-photo="${i}"><img src="${escape(p.thumbnail)}" ${isAlbum || isVideo(p) ? '' : `srcset="${escape(p.thumbnail)} 640w, ${escape(p.thumbnail.replace(/\/640\.jpg$/, '/1280.jpg'))} 1280w, ${escape(p.src)} 2560w" sizes="(max-width:700px) 100vw, (max-width:900px) 50vw, 33vw"`} width="${p.width}" height="${p.height}" alt="${escape(p.alt)}" ${i < (isAlbum ? 4 : 3) ? 'loading="eager" fetchpriority="high"' : 'loading="lazy"'}>${videoBadge(p)}</a>`).join('');
+  for (const tile of stream.children) {
+    if (reuse) tile.href = photoURL(state.photos[Number(tile.dataset.photo)].id);
+    placeholders.observe(tile);
+  }
+  window.revealPhotoImages(stream);
+  window.layoutPhotos();
   if (!state.photos.length) message(isAlbum ? album ? 'No photographs in this album yet.' : 'This album isn’t currently published.' : 'No photographs published yet. Check back soon.');
 }
 
-// The loading skeleton uses CSS columns instead, so it never shifts before this runs.
-function layoutPhotos() {
-  if (stream.hidden) return;
-  const width = stream.firstElementChild?.getBoundingClientRect().width;
-  const gap = parseFloat(getComputedStyle(stream).columnGap);
-  for (const photo of stream.children) {
-    const ratio = Number(getComputedStyle(photo).getPropertyValue('--ratio')) || 4 / 3;
-    // Tiny row spans pack each column independently without reordering the DOM.
-    photo.style.gridRowEnd = `span ${Math.ceil(width / ratio + gap)}`;
-    const image = photo.querySelector('img[srcset]');
-    if (image) image.sizes = `${Math.ceil(width)}px`;
-  }
-}
 function message(text) { $('#status').textContent = text; $('#status').hidden = false; }
 
 function renderInfo(animate = false) {
@@ -814,7 +810,7 @@ viewer.addEventListener('click', event => {
   if (!state.zoomed && (event.target === viewer || (event.target === zoom && !(zoom instanceof HTMLVideoElement)))) close(event);
 });
 addEventListener('resize', () => {
-  cancelSwipe(); cancelPan(); layoutPhotos();
+  cancelSwipe(); cancelPan(); window.layoutPhotos();
   if (state.zoomed && innerWidth <= 700) setZoom(false);
   if (viewer.open) {
     if (!viewer.contains(document.activeElement)) viewer.focus({ preventScroll: true });
