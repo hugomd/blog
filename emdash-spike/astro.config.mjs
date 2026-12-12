@@ -41,6 +41,8 @@ export default defineConfig({
       entrypoint: '@hugomd/emdash-spike/embeds', componentsEntry: '@hugomd/emdash-spike/components' },
       { id: 'photo-studio', version: '0.0.0', format: 'native',
         entrypoint: '@hugomd/emdash-spike/photo-studio', adminEntry: '@hugomd/emdash-spike/photo-studio/admin' },
+      { id: 'openring', version: '0.0.0', format: 'native',
+        entrypoint: '@hugomd/emdash-spike/openring', adminEntry: '@hugomd/emdash-spike/openring/admin' },
       { id: 'ia-writer', version: '0.0.0', format: 'native',
         entrypoint: '@hugomd/emdash-spike/ia-writer', adminEntry: '@hugomd/emdash-spike/ia-writer/admin' }],
   })],

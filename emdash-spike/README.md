@@ -113,7 +113,13 @@ The RSS revision follows [EmDash 1.7's blog starter feed](https://github.com/emd
 
 Beta Worker `0325997c-8d3b-4f44-b398-8d5cf5726b61` deployed this feed on December 9. Five sequential requests before and after deployment measured median first-byte time falling from 12.065 s to 2.165 s (82%); this combines the 49-to-20 item limit with batched provenance reads, not a same-item-count benchmark. Warm responses report three database queries instead of 51. No CDN cache hit was observed, so these timings do not claim edge-cache acceleration. All retained English/French item XML, including full HTML, dates, links and GUIDs, matched the prior feed exactly. Photo catalogs/feeds remained byte-identical, and representative pages returned complete HTML. The CMS backup schedule remains `17 3 * * *`; bindings and secrets were preserved. Production and the stopped Go Studio were untouched. Code-only rollback is the prior frontend version `08c81e42-3061-4065-934c-67555a000ca2`; no database restore is required. Obtain approval before a rollback. Source changes remain uncommitted/unpushed.
 
-Header/footer links to migrated destinations now stay on the current site. Existing CMS menu records, labels, ordering and unrelated external links remain unchanged. Post pages include the checked-in Openring fragment without fetching or refreshing external feeds during a build. Automatic summaries remain out of scope: homepage cards use authored descriptions or only their title/date/cover and read-more link.
+Header/footer links to migrated destinations now stay on the current site. Existing CMS menu records, labels, ordering and unrelated external links remain unchanged. Automatic summaries remain out of scope: homepage cards use authored descriptions or only their title/date/cover and read-more link.
+
+### Openring
+
+Open **Openring** at `/_emdash/admin/plugins/openring/feeds` with plugin management permission. The editor starts with the 13 Hugo sources. Enter up to 24 public RSS or Atom URLs, one per line. **Save and refresh** fetches them immediately. Clearing the list hides the section. The existing Worker trigger at 03:17 UTC runs the daily EmDash refresh; no additional trigger is needed.
+
+English and French posts show the five newest articles, one per feed, from plugin storage. Requests and builds never fetch feeds. Until the first successful refresh the section stays hidden. Failed feeds keep their previous article and appear in the editor; removing a feed drops its cached article. Each feed has an eight-second timeout and a 2 MiB limit.
 
 No public search interface existed in the Hugo theme. EmDash's search widget remains unsupported here: its stock extractor does not index the custom Hugo Markdown blocks. Enabling that widget without a Markdown-aware indexing solution would produce incomplete results. The beta `/photos/` switch is deployed, as described below. Search, final owner acceptance and production cutover remain separate work.
 

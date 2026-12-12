@@ -1,0 +1,19 @@
+---
+import { getDb } from 'emdash/runtime';
+const db = await getDb();
+const row = await db.selectFrom('_plugin_storage').select('data').where('plugin_id', '=', 'openring')
+  .where('collection', '=', 'ring').where('id', '=', 'current').executeTakeFirst();
+const articles = row ? JSON.parse(row.data).articles.slice(0, 5) : [];
+const date = new Intl.DateTimeFormat('en-US', { timeZone: 'UTC', weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+---
+{articles.length > 0 && <section class="webring">
+  <h2>On the web</h2>
+  <section class="articles">
+    <ul class="articles">{articles.map(article => <li>
+      <h3><a href={article.url} target="_blank" rel="noopener">{article.title}</a></h3>
+      <small class="date functional">{date.format(article.date)}</small>{' '}
+      <small class="source functional">by <a href={article.home}>{article.source}</a></small>
+    </li>)}</ul>
+  </section>
+  <p class="attribution functional">Posts from friends</p>
+</section>}

@@ -3,6 +3,7 @@ import ContentBody from './ContentBody.astro';
 import Blog from '../layouts/Blog.astro';
 import pages from '../../generated/hugo-pages.json';
 import PostCover from './PostCover.astro';
+import Openring from '../openring/Openring.astro';
 import { projectMetadata } from '../embeds/metadata.mjs';
 import { renderMarkdownResult } from '../embeds/markdown.mjs';
 import { rendererFetch } from '../embeds/renderer';
@@ -52,7 +53,7 @@ const seo = entry && getSeoMeta(entry, { siteUrl: Astro.url.origin, titleSeparat
       <ContentBody value={entry.data.content} />
     </div>
     <hr />
-    <Fragment set:html={shell.openring} />
+    <Openring />
     {(newer || older) && <div class="pagination">
       <span class="button previous">{newer && <a href={`${prefix(locale)}/post/${newer.data.slug}/`}>
         <span class="button__icon">←</span> <span class="button__text">{newer.data.title}</span></a>}</span>

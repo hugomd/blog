@@ -8,6 +8,8 @@
     "./components": "./src/embeds/components.ts",
     "./photo-studio": "./src/photo-studio/plugin.mjs",
     "./photo-studio/admin": "./src/photo-studio/admin.jsx",
+    "./openring": "./src/openring/plugin.mjs",
+    "./openring/admin": "./src/openring/admin.jsx",
     "./ia-writer": "./src/ia-writer/plugin.mjs",
     "./ia-writer/admin": "./src/ia-writer/admin.jsx",
     "./pocket-id/admin": "./src/auth/pocket-id-admin.jsx"
@@ -40,6 +42,7 @@
     "@emdash-cms/cloudflare": "1.7.0",
     "astro": "7.4.14",
     "emdash": "1.7.0",
+    "fast-xml-parser": "5.12.1",
     "oauth4webapi": "3.8.9",
     "react": "19.2.4",
     "react-dom": "19.2.4",

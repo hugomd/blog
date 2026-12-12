@@ -35,13 +35,12 @@ const menus = Object.entries(config.languages).flatMap(([locale, language]) => [
 const siteSeed = { version: '1', settings: { timezone: 'Australia/Melbourne', postsPerPage: config.paginate }, menus,
   widgetAreas: [{ name: 'footer', label: 'Below content', description: 'Shared across languages. Content, localized menus and recent posts; no sidebar.', widgets: [] }] };
 await writeFile(join(output, 'site-seed.json'), JSON.stringify(siteSeed, null, 2));
-const openring = await readFile(join(root, 'layouts/partials/openring_out.html'), 'utf8');
 const i18n = Object.fromEntries(await Promise.all(Object.keys(config.languages).map(async locale =>
   [locale, parse(await readFile(join(root, `themes/simple/i18n/${locale}.yaml`), 'utf8'))])));
 // Cloudflare Pages injected this Web Analytics beacon into every Hugo page.
 const analytics = process.env.EMDASH_PRODUCTION === '1'
   ? `<script defer src="https://static.cloudflareinsights.com/beacon.min.js" data-cf-beacon='{"token": "794443e15d524367b1376fe6c72b0d1e"}'></script>` : '';
-await writeFile(join(output, 'blog-shell.json'), JSON.stringify({ languages: config.languages, paginate: config.paginate, footer, footerSpecial, footerScript, openring, i18n, analytics }));
+await writeFile(join(output, 'blog-shell.json'), JSON.stringify({ languages: config.languages, paginate: config.paginate, footer, footerSpecial, footerScript, i18n, analytics }));
 
 // Deliberately allowlisted public examples; never enumerate the draft directory.
 const examples = ['no-posts-in-2023', 'tailscale-split-dns', 'render-tweets-statically', 'pleroma-shortcode', 'this-blog-is-decentralised.fr', 'now-review-app-post',
